@@ -104,6 +104,9 @@ function paint(rgb, power, scene = liveScene()) {
   const darkInk = shown > 0.36;
   root.setProperty("--on-light", darkInk ? "#141210" : "#ffffff");
   root.setProperty("--on-light-2", darkInk ? "rgba(20, 18, 16, 0.72)" : "rgba(255, 255, 255, 0.78)");
+  // Opción 1: cristal ahumado adaptativo en el dock para garantizar contraste en escenas claras.
+  const dockAlpha = (0.36 + Math.min(1, shown) * 0.38).toFixed(2);
+  root.setProperty("--dock-bg", `rgb(14 12 18 / ${dockAlpha})`);
   const accent = power ? rgb.map((value) => Math.round(value + (255 - value) * 0.28)) : AMBER;
   root.setProperty("--accent", `rgb(${accent.join(" ")})`);
   root.setProperty("--accent-ink", luminance(accent) > 0.55 ? "#17130a" : "#ffffff");
@@ -145,8 +148,8 @@ function render(snapshot) {
       ? currentScene
         ? currentScene.name
         : pilot.color
-          ? `Color · ${toHex(pilot.color).toUpperCase()}`
-          : `Blanco · ${pilot.temp ?? snapshot.temperature} K`
+          ? `Color ${toHex(pilot.color).toUpperCase()}`
+          : `Blanco ${pilot.temp ?? snapshot.temperature} K`
       : "Apagado";
   $("powerBtn").disabled = !pilot;
   $("powerBtn").setAttribute("aria-pressed", String(Boolean(pilot?.state)));
@@ -196,7 +199,6 @@ function setBrightness(value, { instant = false } = {}) {
   const slider = $("brightness");
   if (document.activeElement !== slider) slider.value = value;
   slider.style.setProperty("--v", value);
-  $("brightnessLineValue").textContent = `${value} %`;
   $("lampBtn").setAttribute("aria-valuenow", value);
   $("lampBtn").setAttribute(
     "aria-valuetext",
@@ -314,134 +316,207 @@ function renderColors(snapshot) {
 
   const custom = document.createElement("label");
   custom.className = "swatch swatch--custom";
-  custom.style.setProperty("--i", colors.length);
-  custom.title = "Cualquier color";
+  custom.title = "Elegir cualquier color";
+  const customText = document.createElement("span");
+  customText.textContent = "Color libre";
   const input = document.createElement("input");
   input.type = "color";
   input.value = toHex(liveColor());
   input.setAttribute("aria-label", "Elegir cualquier color");
-  input.addEventListener("input", (event) =>
-    paint(hexToRgb(event.target.value), powerOf(state?.brightness ?? 100) || 1, null),
-  );
+  input.addEventListener("input", (event) => {
+    const rgb = hexToRgb(event.target.value);
+    paint(rgb, powerOf(state?.brightness ?? 100) || 1, null);
+    $("colorHint").textContent = `Color actual ${event.target.value.toUpperCase()}`;
+  });
   input.addEventListener("change", (event) => perform("color", hexToRgb(event.target.value)));
-  custom.append(input);
+  custom.append(customText, input);
   row.append(custom);
   markColor();
 }
 
 function markColor(hex = state?.pilot?.color && !state.pilot.scene_id ? toHex(state.pilot.color) : null) {
+  let matchedName = null;
   for (const swatch of $("colorRow").querySelectorAll(".swatch[data-hex]")) {
-    swatch.classList.toggle("is-current", swatch.dataset.hex === hex);
+    const active = swatch.dataset.hex === hex;
+    swatch.classList.toggle("is-current", active);
+    if (active) matchedName = swatch.title;
+  }
+  const hint = $("colorHint");
+  if (hint) {
+    hint.textContent = hex
+      ? matchedName
+        ? `${matchedName} (${hex.toUpperCase()})`
+        : `Color actual ${hex.toUpperCase()}`
+      : "Elige un color rápido o abre el selector libre";
   }
 }
 
-/* Las 28 escenas de WiZ en cuatro grupos, para no mostrarlas todas a la vez. */
-const SCENE_GROUPS = [
-  { name: "Blancos", ids: [12, 11, 13, 15, 16, 14] },
-  { name: "Ambiente", ids: [1, 2, 3, 5, 6, 7, 9, 10, 18, 23] },
-  { name: "Color", ids: [4, 8, 17, 19, 24, 25, 26] },
-  { name: "Temporada", ids: [20, 21, 22, 27, 28] },
-];
-let sceneTab = null;
-let followedScene = null;
+/* Navegación en un solo nivel: Blanco, Color, Ambiente, Dinámicas, Temporada. */
+const WHITE_SCENE_IDS = [12, 11, 13, 15, 16, 14];
+const SCENE_GROUPS = {
+  ambiente: [1, 2, 3, 5, 6, 7, 9, 10, 18, 23],
+  dinamicas: [4, 8, 17, 19, 24, 25, 26],
+  temporada: [20, 21, 22, 27, 28],
+};
+let controlMode = null;
+let followedKey = null;
 
-function groupOf(id) {
-  return SCENE_GROUPS.findIndex((group) => group.ids.includes(id));
+function groupKeyOf(id) {
+  return Object.keys(SCENE_GROUPS).find((key) => SCENE_GROUPS[key].includes(id)) ?? null;
 }
 
-function renderTabs() {
-  const tabs = $("sceneTabs");
-  if (!tabs.querySelector(".tab")) {
-    SCENE_GROUPS.forEach((group, index) => {
-      const tab = document.createElement("button");
-      tab.className = "tab";
-      tab.setAttribute("role", "tab");
-      tab.textContent = group.name;
-      tab.addEventListener("click", () => {
-        sceneTab = index;
-        renderScenes(state);
-      });
-      tabs.append(tab);
-    });
-  }
-  const all = [...tabs.querySelectorAll(".tab")];
-  all.forEach((tab, index) => {
-    const active = index === sceneTab;
+function setControlMode(mode) {
+  controlMode = mode;
+  for (const tab of $("modeTabs").querySelectorAll(".mode-link")) {
+    const active = tab.dataset.mode === mode;
     tab.classList.toggle("is-active", active);
     tab.setAttribute("aria-selected", String(active));
+    tab.tabIndex = active ? 0 : -1;
+  }
+  const activePane = mode in SCENE_GROUPS ? "scenes" : mode;
+  for (const pane of document.querySelectorAll(".mode-pane")) {
+    pane.hidden = pane.dataset.pane !== activePane;
+  }
+  if (state && mode in SCENE_GROUPS) renderSceneGroup(state, mode);
+}
+
+on("modeTabs", "click", (event) => {
+  const tab = event.target.closest(".mode-link");
+  if (tab) setControlMode(tab.dataset.mode);
+});
+
+on("modeTabs", "keydown", (event) => {
+  const tabs = [...$("modeTabs").querySelectorAll(".mode-link")];
+  const index = tabs.indexOf(document.activeElement);
+  if (index < 0) return;
+  let next = null;
+  if (event.key === "ArrowRight") next = (index + 1) % tabs.length;
+  else if (event.key === "ArrowLeft") next = (index - 1 + tabs.length) % tabs.length;
+  else if (event.key === "Home") next = 0;
+  else if (event.key === "End") next = tabs.length - 1;
+  if (next === null) return;
+  event.preventDefault();
+  setControlMode(tabs[next].dataset.mode);
+  tabs[next].focus();
+});
+
+/* Iconos SVG lineales minimalistas (viewBox 0 0 24 24) para las 28 escenas de WiZ. */
+const SCENE_ICON_PATHS = {
+  12: ["M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z", "M12 2v2", "M12 20v2", "M4.9 4.9l1.4 1.4", "M17.7 17.7l1.4 1.4", "M2 12h2", "M20 12h2", "M4.9 19.1l1.4-1.4", "M17.7 6.3l1.4-1.4"], // Luz de día
+  11: ["M9 18h6", "M10 21h4", "M12 3a6 6 0 0 0-3.8 10.6c.5.5.8 1.2.8 1.9V16h6v-.5c0-.7.3-1.4.8-1.9A6 6 0 0 0 12 3z"], // Blanco cálido
+  13: ["M12 2v20", "M4.9 6.5l14.2 11", "M19.1 6.5l-14.2 11", "M9.5 4.5L12 7l2.5-2.5", "M9.5 19.5L12 17l2.5 2.5"], // Blanco frío
+  15: ["M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z", "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 12h.01"], // Enfoque
+  16: ["M4 17c3-6 8-10 15-11-1 7-5 12-11 15l-4-4z", "M4 20l5-5"], // Relajarse
+  14: ["M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"], // Luz nocturna
+  1: ["M2 10c2-2 4-2 6 0s4 2 6 0 4-2 6 0", "M2 15c2-2 4-2 6 0s4 2 6 0 4-2 6 0"], // Océano
+  2: ["M12 20s-7.5-4.7-9-9.2C1.8 7.3 4.5 4 8 4c1.9 0 3.3 1 4 2.2C12.7 5 14.1 4 16 4c3.5 0 6.2 3.3 5 6.8-1.5 4.5-9 9.2-9 9.2z"], // Romance
+  3: ["M3 17h18", "M7 17a5 5 0 0 1 10 0", "M12 7v2", "M5.6 10.6l1.4 1.4", "M18.4 10.6l-1.4 1.4"], // Atardecer
+  4: ["M12 3l1.6 4.8L18.4 9.5l-4.8 1.6L12 16l-1.6-4.9-4.8-1.6 4.8-1.7z", "M19 15l.7 2.1 2.1.7-2.1.7-.7 2.1-.7-2.1-2.1-.7 2.1-.7z", "M5 16l.6 1.5 1.5.6-1.5.6-.6 1.5-.6-1.5-1.5-.6 1.5-.6z"], // Fiesta
+  5: ["M12 3c2.5 3.2 5 6 5 10a5 5 0 1 1-10 0c0-2.5 1.2-4.6 2.5-6.2.3 1.4 1.1 2.2 2 2.5C11.2 7.2 11.4 5 12 3z"], // Chimenea
+  6: ["M4 10h12v5a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4v-5z", "M16 11h2a2 2 0 0 1 0 4h-2", "M7 6c0-1 .8-1.5.8-2.5", "M11 6c0-1 .8-1.5.8-2.5"], // Acogedor
+  7: ["M12 3l-5 7h3l-4 7h12l-4-7h3z", "M12 17v4"], // Bosque
+  8: ["M7 18h10a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.2 8.5 3.8 3.8 0 0 0 7 18z"], // Colores pastel
+  9: ["M3 18h18", "M7 18a5 5 0 0 1 10 0", "M12 4v6", "M9.5 6.5L12 4l2.5 2.5"], // Despertar
+  10: ["M17.5 15.5A6.5 6.5 0 1 1 8.5 6.5a5.5 5.5 0 0 0 9 9z", "M16 5l.6 1.4L18 7l-1.4.6L16 9l-.6-1.4L14 7l1.4-.6z"], // Hora de dormir
+  17: ["M12 3l8 7-8 11-8-11z", "M4 10h16"], // Colores reales
+  18: ["M3 6h18v11H3z", "M8 21h8", "M12 17v4"], // Hora de TV
+  19: ["M12 21V11", "M12 14c-4.5 0-7-2.8-7-6.5 3.8 0 7 2 7 6.5z", "M12 11c4.2 0 6.5-2.5 6.5-6-3.5 0-6.5 1.8-6.5 6z"], // Crecimiento de plantas
+  20: ["M12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z", "M12 3a3 3 0 0 1 3 3c0 1.4-.9 2.5-2 2.9", "M21 12a3 3 0 0 1-3 3c-1.4 0-2.5-.9-2.9-2", "M12 21a3 3 0 0 1-3-3c0-1.4.9-2.5 2-2.9", "M3 12a3 3 0 0 1 3-3c1.4 0 2.5.9 2.9 2"], // Primavera
+  21: ["M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z", "M12 2v3", "M12 19v3", "M2 12h3", "M19 12h3", "M4.9 4.9l2.1 2.1", "M17 17l2.1 2.1", "M19.1 4.9L17 7", "M7 17l-2.1 2.1"], // Verano
+  22: ["M12 21v-7", "M12 3l2.5 4.5 4.5-1-2 4.5 3 2.5-4.5 1.5-1 3.5-2.5-1.5-2.5 1.5-1-3.5L4 13.5l3-2.5-2-4.5 4.5 1z"], // Otoño
+  23: ["M12 3s6 6.7 6 11a6 6 0 1 1-12 0c0-4.3 6-11 6-11z"], // Inmersión
+  24: ["M12 21V9", "M12 9c-4-3.5-8-1-8 2.5", "M12 9c4-3.5 8-1 8 2.5", "M12 9c-2.5-4.5-6.5-4.5-8-2", "M12 9c2.5-4.5 6.5-4.5 8-2"], // Jungla
+  25: ["M6 4h12l-1.5 16h-9z", "M8 10h8", "M14 4l3-2"], // Mojito
+  26: ["M9 18V6l10-2v12", "M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z", "M19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z"], // Club
+  27: ["M12 2l2.6 5.8 6.4.7-4.8 4.2 1.4 6.3L12 15.8 6.4 19l1.4-6.3L3 8.5l6.4-.7z"], // Navidad
+  28: ["M12 6c-4.4 0-7 2.8-7 6.5S7.6 19 12 19s7-2.8 7-6.5S16.4 6 12 6z", "M12 6c0-2 .8-3 2-3.5", "M9 11.5h.01", "M15 11.5h.01", "M9 15c1 .8 2 .8 3 0 1 .8 2 .8 3 0"], // Halloween
+};
+
+function makeSceneIcon(id) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("scene-chip__icon");
+  const paths = SCENE_ICON_PATHS[id] ?? ["M12 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12z"];
+  for (const d of paths) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+function buildSceneChip(scene) {
+  const button = document.createElement("button");
+  button.className = "scene-chip";
+  button.dataset.id = scene.id;
+  const target = { id: scene.id, rgb: scene.color, animated: scene.animated };
+  window.Light.palette(target).forEach((hex, step) => button.style.setProperty(`--c${step}`, hex));
+  button.title = scene.animated ? `${scene.name} (en movimiento)` : scene.name;
+  const icon = makeSceneIcon(scene.id);
+  const name = document.createElement("span");
+  name.className = "scene-chip__name";
+  name.textContent = scene.name;
+  button.append(icon, name);
+  button.addEventListener("click", () => {
+    paint(scene.color, powerOf(state?.brightness ?? 100) || 1, scene);
+    markScene(scene.id);
+    run("apply_scene", { id: scene.id });
   });
-  // La barra se desliza bajo la pestaña activa, como en Windows 11.
-  const active = all[sceneTab];
-  const bar = $("tabsBar");
-  bar.style.width = `${active.offsetWidth - 24}px`;
-  bar.style.transform = `translateX(${active.offsetLeft + 12}px)`;
+  return button;
+}
+
+function renderSceneGroup(snapshot, groupKey) {
+  const byId = new Map(snapshot.scenes.map((scene) => [scene.id, scene]));
+  const grid = $("sceneGrid");
+  const scenes = (SCENE_GROUPS[groupKey] ?? []).map((id) => byId.get(id)).filter(Boolean);
+  const signature = JSON.stringify([groupKey, scenes.map((scene) => scene.id)]);
+  if (grid.dataset.signature !== signature) {
+    grid.dataset.signature = signature;
+    grid.replaceChildren(...scenes.map(buildSceneChip));
+  }
+  markScene(snapshot.pilot?.state ? snapshot.pilot.scene_id : null);
 }
 
 function renderScenes(snapshot) {
-  const grid = $("sceneGrid");
-  const current = snapshot.pilot?.state ? snapshot.pilot.scene_id : null;
-  // La pestaña sigue a la escena del foco cuando cambia; si no, se queda donde la dejó el usuario.
-  if (current && current !== followedScene && groupOf(current) >= 0) sceneTab = groupOf(current);
-  followedScene = current;
-  sceneTab ??= 0;
-  renderTabs();
-  const byId = new Map(snapshot.scenes.map((scene) => [scene.id, scene]));
-  const scenes = SCENE_GROUPS[sceneTab].ids.map((id) => byId.get(id)).filter(Boolean);
-  const signature = JSON.stringify([sceneTab, scenes.map((scene) => scene.id)]);
-  if (grid.dataset.signature === signature) {
-    markScene(current);
-    return;
-  }
-  grid.dataset.signature = signature;
-  grid.replaceChildren();
+  const pilot = snapshot.pilot;
+  const current = pilot?.state ? pilot.scene_id : null;
+  const key = pilot?.state ? `${current ?? ""}|${pilot.color ? pilot.color.join(",") : ""}|${pilot.temp ?? ""}` : "off";
 
-  if (!scenes.length) {
-    const empty = document.createElement("p");
-    empty.className = "note";
-    empty.textContent = "Este foco todavía no tiene escenas.";
-    grid.append(empty);
-    markScene(null);
-    return;
+  if (key !== followedKey && pilot?.state) {
+    const sceneGroup = current ? groupKeyOf(current) : null;
+    if (sceneGroup) {
+      setControlMode(sceneGroup);
+    } else if (pilot.color && !current) {
+      setControlMode("color");
+    } else {
+      setControlMode("white");
+    }
+  } else if (!controlMode) {
+    setControlMode("white");
   }
-  scenes.forEach((scene, index) => {
-    const button = document.createElement("button");
-    button.className = "scene";
-    button.classList.toggle("is-animated", scene.animated);
-    button.title = scene.animated ? `${scene.name}, en movimiento` : scene.name;
-    const target = { id: scene.id, rgb: scene.color, animated: scene.animated };
-    window.Light.palette(target).forEach((hex, step) => button.style.setProperty(`--c${step}`, hex));
-    button.dataset.mode = window.Light.mode(target);
-    button.style.setProperty("--i", Math.min(index, 12));
-    const name = document.createElement("span");
-    name.className = "scene__name";
-    name.textContent = scene.name;
-    button.append(name);
-    button.dataset.id = scene.id;
-    button.addEventListener("click", () => {
-      paint(scene.color, powerOf(state?.brightness ?? 100) || 1, scene);
-      markScene(scene.id);
-      run("apply_scene", { id: scene.id });
-    });
-    grid.append(button);
-  });
-  requestAnimationFrame(() => markScene(current));
+  followedKey = key;
+
+  const byId = new Map(snapshot.scenes.map((scene) => [scene.id, scene]));
+  const whiteGrid = $("whiteSceneGrid");
+  const whiteScenes = WHITE_SCENE_IDS.map((id) => byId.get(id)).filter(Boolean);
+  const whiteSig = JSON.stringify(whiteScenes.map((s) => s.id));
+  if (whiteGrid.dataset.signature !== whiteSig) {
+    whiteGrid.dataset.signature = whiteSig;
+    whiteGrid.replaceChildren(...whiteScenes.map(buildSceneChip));
+  }
+
+  if (controlMode in SCENE_GROUPS) renderSceneGroup(snapshot, controlMode);
+  else markScene(current);
 }
 
-/* Un solo marcador viaja entre escenas: se ve de dónde viene y a dónde va la luz. */
 function markScene(id) {
-  const mark = $("sceneMark");
-  let target = null;
-  for (const button of $("sceneGrid").querySelectorAll(".scene")) {
+  for (const button of document.querySelectorAll(".scene-chip")) {
     const active = Number(button.dataset.id) === id;
     button.classList.toggle("is-current", active);
     button.setAttribute("aria-pressed", String(active));
-    if (active) target = button;
   }
-  mark.classList.toggle("is-visible", Boolean(target));
-  if (!target) return;
-  mark.style.width = `${target.offsetWidth}px`;
-  mark.style.height = `${target.offsetHeight}px`;
-  mark.style.transform = `translate(${target.offsetLeft}px, ${target.offsetTop}px)`;
 }
 
 function renderTimer() {
@@ -910,7 +985,6 @@ on("installUpdateBtn", "click", async () => {
 
 /* La primera lectura enciende la ventana con la misma ignición que el botón. */
 function boot() {
-  new ResizeObserver(() => markScene(state?.pilot?.state ? state.pilot.scene_id : null)).observe($("sceneGrid"));
   if (isOn()) ignite(true);
 }
 

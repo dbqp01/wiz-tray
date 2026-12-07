@@ -43,27 +43,40 @@
         </div>
 
         <div class="controls">
-          <div class="lines">
-            <label class="line">
-              <span class="line__label">Brillo</span>
-              <input id="brightness" class="slider" type="range" min="1" max="100" value="100" aria-label="Brillo" />
-              <span class="line__value num" id="brightnessLineValue">100 %</span>
-            </label>
-            <label class="line">
-              <span class="line__label">Blanco</span>
-              <input id="temperature" class="slider slider--temp" type="range" min="2200" max="6500" step="50" value="4000" aria-label="Temperatura de color" />
-              <span class="line__value num" id="temperatureValue">4000 K</span>
-            </label>
+          <div class="dimmer-row">
+            <span class="dimmer-row__icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" /><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" /></svg>
+            </span>
+            <input id="brightness" class="slider slider--bar" type="range" min="1" max="100" value="100" aria-label="Brillo" />
           </div>
 
-          <div class="colors" id="colorRow" aria-label="Colores"></div>
-
-          <div class="tabs" id="sceneTabs" role="tablist" aria-label="Grupos de escenas">
-            <span class="tabs__bar" id="tabsBar" aria-hidden="true"></span>
+          <div class="mode-nav" id="modeTabs" role="tablist" aria-label="Modo y escenas">
+            <button class="mode-link is-active" role="tab" aria-selected="true" data-mode="white">Blanco</button>
+            <button class="mode-link" role="tab" aria-selected="false" data-mode="color">Color</button>
+            <button class="mode-link" role="tab" aria-selected="false" data-mode="ambiente">Ambiente</button>
+            <button class="mode-link" role="tab" aria-selected="false" data-mode="dinamicas">Dinámicas</button>
+            <button class="mode-link" role="tab" aria-selected="false" data-mode="temporada">Temporada</button>
           </div>
-          <div class="scenes-box">
-            <span class="scene-mark" id="sceneMark" aria-hidden="true"></span>
-            <div class="scenes" id="sceneGrid"></div>
+
+          <div class="mode-stage">
+            <div class="mode-pane" data-pane="white">
+              <label class="temp-row">
+                <input id="temperature" class="slider slider--temp" type="range" min="2200" max="6500" step="50" value="4000" aria-label="Temperatura de color" />
+                <span class="temp-row__value num" id="temperatureValue">4000 K</span>
+              </label>
+              <div class="scene-chips" id="whiteSceneGrid"></div>
+            </div>
+
+            <div class="mode-pane" data-pane="color" hidden>
+              <div class="color-pane">
+                <div class="colors" id="colorRow" aria-label="Colores rápidos"></div>
+                <span class="color-hint" id="colorHint">Elige un color o abre el selector libre</span>
+              </div>
+            </div>
+
+            <div class="mode-pane" data-pane="scenes" hidden>
+              <div class="scene-chips" id="sceneGrid"></div>
+            </div>
           </div>
         </div>
       </section>
@@ -264,7 +277,7 @@
       </section>
 
       <footer class="status" id="status">
-        <span class="status__text" id="statusText">Listo</span>
+        <span class="status__text" id="statusText" aria-live="polite">Listo</span>
         <span class="status__error" id="errorText" role="alert"></span>
         <span class="status__stamp num" id="stamp"></span>
       </footer>

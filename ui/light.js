@@ -76,6 +76,22 @@ const TAU = 6.2831853;
   return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
 }
 fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn snoise(p: vec2f) -> f32 {
+  let i = floor(p); let f = fract(p);
+  // Interpolación quíntica: sin aristas ni cuadriculado al escalar.
+  let s = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), s.x),
+             mix(hash(i + vec2f(0.0, 1.0)), hash(i + vec2f(1.0, 1.0)), s.x), s.y);
+}
+fn fbm(p0: vec2f) -> f32 {
+  var p = p0; var a = 0.52; var v = 0.0;
+  for (var k = 0; k < 3; k++) {
+    v += a * snoise(p);
+    p = mat2x2f(1.6, 1.2, -1.2, 1.6) * p;
+    a *= 0.48;
+  }
+  return v;
+}
 fn orb(uv: vec2f, center: vec2f, radius: vec2f, asp: vec2f) -> f32 {
   let q = ((uv - center) * asp) / radius;
   return exp(-dot(q, q));
@@ -90,58 +106,68 @@ fn toLin(o: vec3f) -> vec3f {
               -1.2684380046 * q.x + 2.6097574011 * q.y - 0.3413193965 * q.z,
               -0.0041960863 * q.x - 0.7034186147 * q.y + 1.7076147010 * q.z);
 }
-fn pal(t: f32) -> vec3f {
-  let x = clamp(t, 0.0, 1.0);
-  return toLin(select(mix(u.c1.rgb, u.c2.rgb, x * 2.0 - 1.0), mix(u.c0.rgb, u.c1.rgb, x * 2.0), x < 0.5));
+fn rotHue(o: vec3f, angle: f32) -> vec3f {
+  let ca = cos(angle); let sa = sin(angle);
+  return vec3f(o.x, o.y * ca - o.z * sa, o.y * sa + o.z * ca);
 }
-// Campos suaves de luz (mesh gradient): cada escena mueve 2-3 focos difusos sin ruido ni manchas.
+fn pal(t: f32, hueShift: f32) -> vec3f {
+  let x = clamp(t, 0.0, 1.0);
+  let base = select(mix(u.c1.rgb, u.c2.rgb, x * 2.0 - 1.0), mix(u.c0.rgb, u.c1.rgb, x * 2.0), x < 0.5);
+  return toLin(select(base, rotHue(base, hueShift), abs(hueShift) > 0.001));
+}
+// Cada escena tiene su propia coreografía luminosa usando domain warping fluido (sin manchas duras ni franjas).
 fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
   let T = TAU * fract(u.time / per);
-  let base = orb(uv, vec2f(0.5, 0.34), vec2f(0.95, 0.72), asp);
+  let ring = vec2f(cos(T), sin(T));
+  let p = uv * asp;
+  let glow = orb(uv, vec2f(0.5, 0.35), vec2f(0.92, 0.70), asp);
   switch id {
-    case 1: { // oleaje: dos velos líquidos que se cruzan suavemente
-      let a = orb(uv, vec2f(0.38 + 0.22 * sin(T), 0.32 + 0.08 * cos(T)), vec2f(0.85, 0.55), asp);
-      let b = orb(uv, vec2f(0.64 - 0.20 * cos(T), 0.48 + 0.10 * sin(T * 2.0)), vec2f(0.75, 0.50), asp);
-      let wave = 0.06 * sin(uv.x * 4.5 + T) * cos(uv.y * 3.0 - T);
-      return vec2f(clamp(0.16 + a * 0.56 + b * 0.42 + wave, 0.0, 1.0), 1.0);
+    case 1: { // oleaje: cáusticas sedosas y corrientes de agua
+      let w1 = fbm(p * 1.5 + ring * 0.45);
+      let w2 = fbm(p * 2.1 + vec2f(w1, -w1) * 1.3 - ring * 0.35);
+      let caustic = pow(smoothstep(0.32, 0.88, 0.5 + 0.5 * sin(p.x * 3.4 + w2 * 4.2 + T) * cos(p.y * 2.8 - w1 * 3.5 + T)), 2.2);
+      return vec2f(clamp(0.14 + glow * 0.46 + w2 * 0.28 + caustic * 0.36, 0.0, 1.0), 1.0);
     }
-    case 2: { // ocaso: resplandor cálido en el horizonte que respira lento
-      let sun = orb(uv, vec2f(0.5 + 0.06 * sin(T), 0.38 + 0.06 * cos(T)), vec2f(0.68, 0.52), asp);
-      let sky = (1.0 - uv.y) * 0.42;
-      return vec2f(clamp(0.12 + sky + sun * 0.58, 0.0, 1.0), 1.0);
+    case 2: { // ocaso: sol cálido en el horizonte con bruma atmosférica
+      let sun = orb(uv, vec2f(0.5 + 0.05 * sin(T), 0.40 + 0.05 * cos(T)), vec2f(0.55, 0.44), asp);
+      let haze = fbm(vec2f(p.x * 1.2 + ring.x * 0.3, p.y * 2.0 + ring.y * 0.2));
+      let sky = (1.0 - uv.y) * 0.45 + haze * 0.18;
+      return vec2f(clamp(0.10 + sky + sun * 0.62, 0.0, 1.0), 1.0);
     }
-    case 3: { // latido: pulso orgánico y suave
+    case 3: { // latido: pulso cálido aterciopelado con aura respirando
       let b = fract(u.time / per);
-      let beat = exp(-pow((b - 0.14) * 11.0, 2.0)) + 0.55 * exp(-pow((b - 0.34) * 11.0, 2.0));
-      let core = orb(uv, vec2f(0.5, 0.36), vec2f(0.72 + 0.14 * beat, 0.58 + 0.10 * beat), asp);
-      let side = orb(uv, vec2f(0.5 + 0.16 * sin(T), 0.42), vec2f(0.85, 0.65), asp);
-      return vec2f(clamp(0.14 + core * (0.58 + 0.22 * beat) + side * 0.22, 0.0, 1.0), 0.9 + 0.1 * beat);
+      let beat = exp(-pow((b - 0.14) * 11.0, 2.0)) + 0.58 * exp(-pow((b - 0.33) * 11.0, 2.0));
+      let core = orb(uv, vec2f(0.5, 0.36), vec2f(0.64 + 0.18 * beat, 0.52 + 0.14 * beat), asp);
+      let silk = fbm(p * 1.4 + ring * 0.25) * 0.16;
+      return vec2f(clamp(0.12 + core * (0.64 + 0.24 * beat) + silk, 0.0, 1.0), 0.88 + 0.14 * beat);
     }
-    case 4: { // brasa: luz de hogar suave subiendo desde abajo con leve vaivén
-      let t = u.time * 1.4;
-      let f1 = orb(uv, vec2f(0.46 + 0.08 * sin(t), 0.62 - 0.07 * sin(t * 1.7)), vec2f(0.72, 0.56), asp);
-      let f2 = orb(uv, vec2f(0.56 - 0.09 * cos(t * 1.3), 0.44 + 0.06 * cos(t * 1.1)), vec2f(0.62, 0.48), asp);
-      let flicker = 0.94 + 0.06 * sin(t * 2.3) * cos(t * 3.7);
-      return vec2f(clamp(0.12 + f1 * 0.62 + f2 * 0.38, 0.0, 1.0), flicker);
+    case 4: { // brasa: lenguas de fuego suaves subiendo desde el hogar
+      let t = u.time * 0.72;
+      let warp = fbm(vec2f(p.x * 1.8, p.y * 1.5 + t));
+      let flame = fbm(vec2f(p.x * 2.4 + (warp - 0.5) * 1.3, p.y * 1.9 + t * 1.45));
+      let hearth = smoothstep(0.08, 0.96, uv.y * 0.92 + (flame - 0.45) * 0.68);
+      let flicker = 0.93 + 0.07 * sin(u.time * 4.3) * cos(u.time * 2.7);
+      return vec2f(clamp(0.10 + hearth * 0.82 + glow * 0.14, 0.0, 1.0), flicker);
     }
-    case 5: { // follaje: claros amplios y serenos que derivan sin bordes duros
-      let p1 = orb(uv, vec2f(0.34 + 0.16 * cos(T), 0.30 + 0.10 * sin(T)), vec2f(0.78, 0.60), asp);
-      let p2 = orb(uv, vec2f(0.68 - 0.16 * sin(T), 0.44 - 0.08 * cos(T)), vec2f(0.74, 0.56), asp);
-      return vec2f(clamp(0.14 + p1 * 0.52 + p2 * 0.44, 0.0, 1.0), 1.0);
+    case 5: { // follaje: claros de sol y haces suaves filtrándose entre hojas
+      let ray = 0.5 + 0.5 * sin((p.x * 2.6 - p.y * 1.4) + fbm(p * 1.3 + ring * 0.35) * 2.6 + T * 0.5);
+      let canopy = smoothstep(0.28, 0.82, fbm(p * 1.8 + ring * 0.4));
+      return vec2f(clamp(0.14 + glow * 0.38 + ray * 0.26 + canopy * 0.32, 0.0, 1.0), 1.0);
     }
-    case 6: { // fiesta / aurora: barrido sedoso de tres focos en órbita
-      let a = orb(uv, vec2f(0.5 + 0.30 * cos(T), 0.34 + 0.14 * sin(T)), vec2f(0.78, 0.60), asp);
-      let b = orb(uv, vec2f(0.5 + 0.30 * cos(T + 2.094), 0.42 + 0.14 * sin(T + 2.094)), vec2f(0.76, 0.58), asp);
-      let c = orb(uv, vec2f(0.5 + 0.26 * cos(T + 4.188), 0.38 + 0.12 * sin(T + 4.188)), vec2f(0.72, 0.56), asp);
-      return vec2f(clamp(0.12 + a * 0.55 + b * 0.35 + c * 0.25, 0.0, 1.0), 1.0);
+    case 6: { // fiesta / club: cambio constante de colores vibrantes + pulsos rítmicos fluidos
+      let w = fbm(p * 1.25 + ring * 0.55);
+      let wave = 0.5 + 0.5 * sin(p.x * 2.0 + p.y * 1.2 + w * 3.8 + T * 2.0);
+      let pulse = 0.88 + 0.14 * sin(T * 4.0);
+      return vec2f(clamp(0.18 + wave * 0.62 + glow * 0.24, 0.0, 1.0), pulse);
     }
-    case 7: { // amanecer: el brillo sube suavemente desde el horizonte
+    case 7: { // amanecer: horizonte dorado que sube y abre el cielo
       let r = 0.5 - 0.5 * cos(T);
-      let sun = orb(uv, vec2f(0.5, 0.56 - 0.22 * r), vec2f(0.88, 0.62), asp);
-      return vec2f(clamp(0.14 + sun * (0.52 + 0.36 * r) + (1.0 - uv.y) * 0.14, 0.0, 1.0), 0.82 + 0.18 * r);
+      let sun = orb(uv, vec2f(0.5, 0.62 - 0.28 * r), vec2f(0.86, 0.58), asp);
+      let mist = fbm(p * 1.2 + ring * 0.2) * 0.14;
+      return vec2f(clamp(0.12 + sun * (0.55 + 0.35 * r) + (1.0 - uv.y) * 0.16 + mist, 0.0, 1.0), 0.80 + 0.20 * r);
     }
     default: { // quieta: halo limpio y luminoso
-      return vec2f(clamp(0.18 + base * 0.68 + (1.0 - uv.y) * 0.14, 0.0, 1.0), 1.0);
+      return vec2f(clamp(0.18 + glow * 0.68 + (1.0 - uv.y) * 0.14, 0.0, 1.0), 1.0);
     }
   }
 }
@@ -151,11 +177,13 @@ fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
   var s = sceneAt(i32(u.mode), uv, asp, u.per);
   if (u.blend < 0.999) { s = mix(sceneAt(i32(u.prev), uv, asp, u.pper), s, u.blend); }
   let d = length((uv - vec2f(0.5, 0.38)) * asp);
-  let vign = smoothstep(1.45, 0.2, d);
-  var c = pal(s.x) * (0.08 + 0.92 * u.power) * s.y * (0.56 + 0.44 * vign);
+  let vign = smoothstep(1.42, 0.22, d);
+  // En modo 6 (Fiesta / Club / dinámicas) rota el tono en OKLab para cambiar de colores constantemente.
+  let hueShift = select(0.0, TAU * fract(u.time / max(u.per, 1.0)), i32(u.mode) == 6);
+  var c = pal(s.x, hueShift) * (0.08 + 0.92 * u.power) * s.y * (0.52 + 0.48 * vign);
   let r = length((uv - u.ign) * asp);
   let front = u.igt * 1.6;
-  c += pal(0.88) * smoothstep(front, front - 0.28, r) * (1.0 - u.igt) * 0.45;
+  c += pal(0.88, hueShift) * smoothstep(front, front - 0.28, r) * (1.0 - u.igt) * 0.5;
   c = mix(vec3f(0.008), c, clamp(u.power * 4.0, 0.0, 1.0));
   var o = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
   o += (hash(pos.xy + fract(u.time)) - 0.5) / 255.0; // tramado contra bandas

@@ -48,6 +48,18 @@
   --on-light: #ffffff;
   --on-light-2: rgba(255, 255, 255, 0.7);
   --power: 0;
+  --panel-bg: rgb(18 16 20 / 0.56);
+  --dock-bg: rgb(14 12 18 / 0.42);
+  --panel-stroke: rgb(255 255 255 / 0.12);
+  --panel-shadow: rgb(0 0 0 / 0.65);
+  --chip-bg: rgb(255 255 255 / 0.06);
+  --chip-hover: rgb(255 255 255 / 0.12);
+  --chip-active: rgb(255 255 255 / 0.18);
+  --chip-stroke: rgb(255 255 255 / 0.1);
+  --temp-warm: #ffab5c;
+  --temp-mid: #ffe6c7;
+  --temp-cool: #eef1ff;
+  --temp-cold: #a9c3ff;
   --r-control: 4px;
   --r-card: 8px;
   --r-light: 12px;
@@ -65,6 +77,7 @@ html,
 body {
   height: 100%;
   margin: 0;
+  overflow-x: clip;
 }
 
 html {
@@ -439,48 +452,65 @@ body.is-offline .light {
 
 /* ---------- controles ---------- */
 
-/* Los controles van en una hoja de Acrylic sobre la luz: se leen en blanco con cualquier escena. */
+/* Dock minimalista translúcido: ligero, aireado y centrado en la luz. */
 .controls {
-  --on-light: #fff;
-  --on-light-2: rgb(255 255 255 / 0.68);
+  --on-light: var(--ink);
+  --on-light-2: var(--ink-2);
   display: grid;
-  gap: 14px;
+  gap: 16px;
   min-height: 0;
   overflow-y: auto;
-  margin: 0 12px 12px;
-  padding: 16px 20px 14px;
-  border-radius: 16px;
-  background: rgb(18 16 20 / 0.5);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.12), 0 24px 48px -24px rgb(0 0 0 / 0.7);
-  backdrop-filter: blur(28px) saturate(1.5);
+  margin: 0 18px 10px;
+  padding: 18px 22px 18px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  border-radius: 20px;
+  background: var(--dock-bg);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 24px 48px -28px var(--panel-shadow);
+  backdrop-filter: blur(36px) saturate(1.5);
   color: var(--on-light);
   scrollbar-width: none;
+  transition: background-color 0.35s var(--ease);
 }
 
-.lines {
+.dimmer-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 28px;
-}
-
-.line {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
   gap: 12px;
-  min-height: 32px;
 }
 
-.line__label,
-.line__value {
+.dimmer-row__icon {
+  display: grid;
+  place-items: center;
+  color: var(--on-light-2);
+}
+
+.dimmer-row__icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.temp-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 14px;
+  min-height: 28px;
+}
+
+.temp-row__value {
   color: var(--on-light-2);
   font-size: 12px;
   line-height: 16px;
+  text-align: right;
   font-variant-numeric: tabular-nums;
-  transition: color 0.4s;
 }
 
-/* Slider como línea fina: el punto es el único control visible. */
+/* Barra luminosa táctil para Brillo (sin ruido visual). */
 .slider {
   --v: 100;
   --fill-to: calc((var(--v) - 1) / 99 * 100%);
@@ -492,91 +522,287 @@ body.is-offline .light {
   cursor: pointer;
 }
 
-.slider::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 1px;
+.slider--bar::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
   background: linear-gradient(
     90deg,
-    var(--on-light) var(--fill-to),
-    color-mix(in srgb, var(--on-light) 28%, transparent) var(--fill-to)
+    rgb(255 255 255 / 0.92) var(--fill-to),
+    rgb(255 255 255 / 0.16) var(--fill-to)
   );
 }
 
-.slider--temp::-webkit-slider-runnable-track {
-  background: linear-gradient(90deg, #ffab5c, #ffe6c7 45%, #eef1ff 70%, #a9c3ff);
-}
-
-.slider::-webkit-slider-thumb {
-  width: 14px;
-  height: 14px;
-  margin-top: -6px;
+.slider--bar::-webkit-slider-thumb {
+  width: 18px;
+  height: 18px;
+  margin-top: -5px;
   border: 0;
   border-radius: 50%;
-  background: var(--on-light);
-  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+  background: var(--ink);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 0.35);
   appearance: none;
-  transition: transform 0.2s var(--ease);
+  transition: transform 0.18s var(--ease);
+}
+
+.slider--temp::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--temp-warm), var(--temp-mid) 45%, var(--temp-cool) 70%, var(--temp-cold));
 }
 
 .slider--temp::-webkit-slider-thumb {
-  background: #fff;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28), 0 1px 6px rgba(0, 0, 0, 0.35);
+  width: 16px;
+  height: 16px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 0.2), 0 2px 8px rgb(0 0 0 / 0.32);
+  appearance: none;
+  transition: transform 0.18s var(--ease);
 }
 
 .slider:hover::-webkit-slider-thumb {
-  transform: scale(1.25);
+  transform: scale(1.16);
 }
 
 .slider:active::-webkit-slider-thumb {
-  transform: scale(0.9);
+  transform: scale(0.94);
 }
 
 .slider:focus-visible {
   outline: 2px solid var(--on-light);
-  outline-offset: 2px;
-  border-radius: var(--r-control);
+  outline-offset: 3px;
+  border-radius: 999px;
+}
+
+/* Una sola fila de navegación limpia, sin cajas dentro de cajas. */
+.mode-nav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid rgb(255 255 255 / 0.1);
+  padding-bottom: 8px;
+}
+
+.mode-link {
+  position: relative;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: rgb(255 255 255 / 0.74);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.16s;
+}
+
+.mode-link:hover {
+  color: rgb(255 255 255 / 0.88);
+}
+
+.mode-link.is-active {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.mode-link.is-active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -9px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--ink);
+}
+
+.mode-link:focus-visible {
+  outline: 2px solid var(--on-light);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.mode-stage {
+  min-height: 136px;
+}
+
+.mode-pane {
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+
+/* Tarjetas minimalistas y descriptivas: cristal sereno, icono lineal limpio y brillo ambiental sutil. */
+.scene-chips {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+}
+
+.scene-chip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 68px;
+  padding: 10px 12px 10px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.1);
+  border-radius: 14px;
+  background: rgb(255 255 255 / 0.045);
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  isolation: isolate;
+  transition: transform 0.2s var(--ease), border-color 0.2s, background-color 0.2s, box-shadow 0.22s var(--ease);
+}
+
+/* Brillo ambiental fijo y difuso en la esquina superior derecha: sin cajas rotando ni bordes cortados. */
+.scene-chip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background: radial-gradient(120% 120% at 100% 0%, color-mix(in srgb, var(--c2) 55%, transparent) 0%, color-mix(in srgb, var(--c1) 24%, transparent) 48%, transparent 82%);
+  opacity: 0.35;
+  pointer-events: none;
+  transition: opacity 0.24s var(--ease);
+}
+
+.scene-chip:hover {
+  transform: translateY(-1px);
+  border-color: rgb(255 255 255 / 0.24);
+  background: rgb(255 255 255 / 0.075);
+}
+
+.scene-chip:hover::before {
+  opacity: 0.72;
+}
+
+.scene-chip:active {
+  transform: scale(0.98);
+}
+
+.scene-chip.is-current {
+  border-color: color-mix(in srgb, var(--c2) 78%, var(--ink));
+  background: color-mix(in srgb, var(--c0) 45%, rgb(255 255 255 / 0.08));
+  box-shadow: 0 8px 22px -12px color-mix(in srgb, var(--c2) 75%, transparent);
+}
+
+.scene-chip.is-current::before {
+  opacity: 0.92;
+}
+
+.scene-chip__icon {
+  position: relative;
+  z-index: 1;
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: color-mix(in srgb, var(--c2) 45%, var(--ink));
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+  transition: stroke 0.2s, opacity 0.2s, transform 0.2s var(--ease);
+}
+
+.scene-chip:hover .scene-chip__icon,
+.scene-chip.is-current .scene-chip__icon {
+  stroke: var(--c2);
+  opacity: 1;
+}
+
+.scene-chip__name {
+  position: relative;
+  z-index: 1;
+  font-size: 12.5px;
+  line-height: 16px;
+  font-weight: 500;
+  color: rgb(255 255 255 / 0.94);
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.scene-chip.is-current .scene-chip__name {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Panel de color dedicado */
+.color-pane {
+  display: grid;
+  gap: 14px;
+  padding-top: 6px;
 }
 
 .colors {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 12px;
 }
 
 .swatch {
   position: relative;
-  width: 26px;
-  height: 26px;
+  width: 34px;
+  height: 34px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--dot);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 0 0 1px var(--panel-stroke);
   cursor: pointer;
-  animation: pop-in 0.4s var(--ease) backwards;
-  animation-delay: calc(var(--i) * 30ms);
-  transition: transform 0.2s var(--ease);
+  transition: transform 0.18s var(--ease);
 }
 
 .swatch:hover {
-  transform: scale(1.18);
+  transform: scale(1.12);
 }
 
 .swatch:active {
-  transform: scale(0.92);
+  transform: scale(0.94);
 }
 
 .swatch.is-current::after {
   content: "";
   position: absolute;
   inset: -4px;
-  border: 1.5px solid var(--on-light);
+  border: 2px solid var(--on-light);
   border-radius: 50%;
-  animation: ring-in 0.35s var(--ease);
 }
 
 .swatch--custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  height: 34px;
+  padding: 0 12px 0 8px;
+  border: 1px solid var(--chip-stroke);
+  border-radius: 999px;
+  background: var(--chip-bg);
+  color: var(--on-light);
+  font-size: 13px;
+}
+
+.swatch--custom:hover {
+  background: var(--chip-hover);
+  transform: none;
+}
+
+.swatch--custom::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
   background: conic-gradient(#ff6b6b, #ffc35c, #e8f56a, #67e3a0, #5fc8ff, #8b74ff, #ff6fcb, #ff6b6b);
+  box-shadow: inset 0 0 0 1px var(--panel-stroke);
 }
 
 .swatch--custom input {
@@ -589,281 +815,18 @@ body.is-offline .light {
 }
 
 .swatch--custom:focus-within,
-.swatch:focus-visible {
+.swatch:focus-visible,
+.mode-tab:focus-visible,
+.subtab:focus-visible,
+.scene-chip:focus-visible {
   outline: 2px solid var(--on-light);
-  outline-offset: 3px;
+  outline-offset: 2px;
 }
 
-/* SelectorBar de Windows 11: texto, y una barra corta que se desliza bajo la pestaña activa. */
-.tabs {
-  position: relative;
-  display: flex;
-  gap: 2px;
-  margin: 2px 0 0 -12px;
-}
-
-.tab {
-  height: 34px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: var(--r-control);
-  background: transparent;
+.color-hint {
   color: var(--on-light-2);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.1s, color 0.2s;
-}
-
-.tab:hover {
-  background: color-mix(in srgb, var(--on-light) 10%, transparent);
-  color: var(--on-light);
-}
-
-.tab.is-active {
-  color: var(--on-light);
-  font-weight: 600;
-}
-
-.tabs__bar {
-  position: absolute;
-  left: 0;
-  bottom: 1px;
-  height: 3px;
-  border-radius: 2px;
-  background: var(--on-light);
-  transition: transform 0.33s var(--ease-move), width 0.33s var(--ease-move), background 0.4s;
-}
-
-.scenes-box {
-  position: relative;
-}
-
-/* Un solo anillo viaja entre recuadros: se ve de qué escena viene la luz y a cuál va. */
-.scene-mark {
-  position: absolute;
-  top: 0;
-  left: 0;
-  border-radius: 10px;
-  box-shadow: 0 0 0 2px var(--on-light);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    transform 0.45s var(--ease-move),
-    width 0.45s var(--ease-move),
-    height 0.45s var(--ease-move),
-    box-shadow 0.4s,
-    opacity 0.25s;
-}
-
-.scene-mark.is-visible {
-  opacity: 1;
-}
-
-.scenes {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
-  gap: 8px;
-}
-
-/* Recuadro de escena: su paleta real (sombra → cuerpo → luz) y el nombre abajo sobre un velo. */
-.scene {
-  position: relative;
-  display: flex;
-  align-items: flex-end;
-  height: 58px;
-  padding: 0 10px 8px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 10px;
-  background: linear-gradient(135deg, var(--c2) 0%, var(--c1) 48%, var(--c0) 100%);
-  background-size: 160% 160%;
-  background-position: 0% 0%;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.14), 0 6px 16px -10px rgb(0 0 0 / 0.6);
-  color: #fff;
-  text-align: left;
-  cursor: pointer;
-  animation: pop-in 0.35s var(--ease) backwards;
-  animation-delay: calc(var(--i) * 22ms);
-  transition: transform 0.2s var(--ease), box-shadow 0.2s;
-}
-
-.scene::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to top, rgb(0 0 0 / 0.5), transparent 62%);
-  pointer-events: none;
-}
-
-.scene:hover {
-  transform: translateY(-2px);
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.22), 0 10px 22px -10px rgb(0 0 0 / 0.7);
-}
-
-.scene:active {
-  transform: scale(0.97);
-}
-
-.scene:focus-visible {
-  outline: 2px solid var(--on-light);
-  outline-offset: 3px;
-}
-
-/* Recuadros vivos: cada escena en movimiento repite en pequeño la misma idea que su bucle en el shader.
-   Todos los bucles cierran sin salto: van y vuelven (alternate) o recorren justo un periodo. */
-.scene[data-mode="1"] {
-  background: linear-gradient(115deg, var(--c0), var(--c1) 38%, var(--c2) 50%, var(--c1) 62%, var(--c0));
-  background-size: 260% 100%;
-  animation: pop-in 0.35s var(--ease) calc(var(--i) * 22ms) backwards, tile-sweep 7s ease-in-out infinite alternate;
-}
-
-.scene[data-mode="2"],
-.scene[data-mode="7"] {
-  background:
-    radial-gradient(42% 70% at 50% 40%, var(--c2), transparent 70%),
-    linear-gradient(to bottom, var(--c1), var(--c0));
-  background-size: 100% 180%, 100% 100%;
-  animation: pop-in 0.35s var(--ease) calc(var(--i) * 22ms) backwards, tile-sun 9s ease-in-out infinite alternate;
-}
-
-.scene[data-mode="7"] {
-  animation-duration: 0.35s, 14s;
-}
-
-.scene[data-mode="3"]::before,
-.scene[data-mode="4"]::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-}
-
-.scene[data-mode="3"]::before {
-  background: radial-gradient(circle at 50% 45%, var(--c2), transparent 65%);
-  animation: tile-beat 2.6s ease-out infinite;
-}
-
-/* La imagen mide dos recuadros y se repite: subirla un periodo entero la deja donde empezó. */
-.scene[data-mode="4"] {
-  background: linear-gradient(to top, var(--c2), var(--c1) 25%, var(--c0) 50%, var(--c1) 75%, var(--c2));
-  background-size: 100% 200%;
-  animation: pop-in 0.35s var(--ease) calc(var(--i) * 22ms) backwards, tile-rise 3.6s linear infinite;
-}
-
-.scene[data-mode="4"]::before {
-  background: radial-gradient(60% 55% at 50% 100%, var(--c2), transparent 70%);
-  animation: tile-glow 1.7s ease-in-out infinite alternate;
-}
-
-.scene[data-mode="5"] {
-  background:
-    radial-gradient(30% 45% at 30% 35%, var(--c2), transparent 70%),
-    radial-gradient(28% 40% at 70% 60%, var(--c2), transparent 70%),
-    linear-gradient(135deg, var(--c1), var(--c0));
-  background-size: 160% 160%, 180% 180%, 100% 100%;
-  animation: pop-in 0.35s var(--ease) calc(var(--i) * 22ms) backwards, tile-leaves 8s ease-in-out infinite alternate;
-}
-
-.scene[data-mode="6"] {
-  background: conic-gradient(from var(--tile-spin), var(--c0), var(--c1), var(--c2), var(--c1), var(--c0));
-  animation: pop-in 0.35s var(--ease) calc(var(--i) * 22ms) backwards, tile-spin 6s linear infinite;
-}
-
-/* Solo anima los recuadros activos o señalados para evitar 10 repintados CSS continuos en GPU. */
-.scene[data-mode]:not(.is-current):not(:hover):not(:focus-visible),
-.scene[data-mode]:not(.is-current):not(:hover):not(:focus-visible)::before {
-  animation-play-state: running, paused;
-}
-
-.scene[data-mode]:not(.is-current):not(:hover):not(:focus-visible)::before {
-  animation-play-state: paused;
-}
-
-@property --tile-spin {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@keyframes tile-sweep {
-  from {
-    background-position: 0% 0;
-  }
-  to {
-    background-position: 100% 0;
-  }
-}
-
-@keyframes tile-sun {
-  from {
-    background-position: 50% 0%, 0 0;
-  }
-  to {
-    background-position: 50% 100%, 0 0;
-  }
-}
-
-@keyframes tile-beat {
-  0%,
-  45%,
-  100% {
-    opacity: 0;
-  }
-  8% {
-    opacity: 0.85;
-  }
-  20% {
-    opacity: 0.2;
-  }
-  30% {
-    opacity: 0.6;
-  }
-}
-
-@keyframes tile-rise {
-  from {
-    background-position: 0 0%;
-  }
-  to {
-    background-position: 0 200%;
-  }
-}
-
-@keyframes tile-glow {
-  from {
-    opacity: 0.45;
-  }
-  to {
-    opacity: 0.9;
-  }
-}
-
-@keyframes tile-leaves {
-  from {
-    background-position: 0% 0%, 100% 100%, 0 0;
-  }
-  to {
-    background-position: 100% 60%, 0% 30%, 0 0;
-  }
-}
-
-@keyframes tile-spin {
-  to {
-    --tile-spin: 360deg;
-  }
-}
-
-.scene__name {
-  position: relative;
-  z-index: 1;
-  overflow: hidden;
   font-size: 12px;
   line-height: 16px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
 }
 
 @keyframes ring-in {
@@ -1551,7 +1514,8 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   }
 
   .scene[data-mode],
-  .scene[data-mode]::before {
+  .scene[data-mode]::before,
+  .scene-chip[data-mode]::before {
     animation: none;
   }
 
