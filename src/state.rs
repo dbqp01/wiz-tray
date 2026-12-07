@@ -150,7 +150,7 @@ impl Default for DailyRoutine {
     }
 }
 
-/// Preferencias guardadas en `%LOCALAPPDATA%\WiZ Tray\settings.json`.
+/// Preferencias guardadas en `%APPDATA%\WiZ Tray\settings.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Preferences {
     pub backend: Backend,
@@ -163,6 +163,7 @@ pub struct Preferences {
     pub cloud_mac: String,
     pub cloud_white_range: Option<(u16, u16)>,
     pub daily_routine: DailyRoutine,
+    pub timer_due_unix: Option<u64>,
 }
 
 impl Default for Preferences {
@@ -178,6 +179,7 @@ impl Default for Preferences {
             cloud_mac: String::new(),
             cloud_white_range: None,
             daily_routine: DailyRoutine::default(),
+            timer_due_unix: None,
         }
     }
 }
@@ -220,12 +222,45 @@ impl Connections {
     }
 }
 
-/// Ruta del archivo de preferencias.
-pub fn app_settings_path() -> Result<PathBuf, String> {
+/// Carpeta persistente de datos de usuario (`%APPDATA%\WiZ Tray`), separada de
+/// `%LOCALAPPDATA%\WiZ Tray` donde NSIS instala el ejecutable, para que reinstalar
+/// o desinstalar no borre la configuración ni las credenciales DPAPI.
+pub fn app_data_dir() -> Result<PathBuf, String> {
+    env::var_os("APPDATA")
+        .or_else(|| env::var_os("LOCALAPPDATA"))
+        .map(PathBuf::from)
+        .map(|path| path.join("WiZ Tray"))
+        .ok_or_else(|| "Windows no expuso la carpeta de usuario para guardar WiZ Tray.".to_string())
+}
+
+/// Ruta anterior donde se guardaban datos antes de separarlos de la carpeta del instalador.
+pub fn legacy_local_data_dir() -> Option<PathBuf> {
     env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
-        .map(|path| path.join("WiZ Tray").join("settings.json"))
-        .ok_or_else(|| "Windows no expuso la carpeta local para guardar WiZ Tray.".to_string())
+        .map(|path| path.join("WiZ Tray"))
+}
+
+/// Si existe un archivo en la carpeta antigua de `%LOCALAPPDATA%\WiZ Tray` y aún no en
+/// `%APPDATA%\WiZ Tray`, lo copia una sola vez para no perder datos al actualizar.
+pub fn migrate_data_file(filename: &str) -> Result<PathBuf, String> {
+    let target = app_data_dir()?.join(filename);
+    if !target.is_file()
+        && let Some(old_dir) = legacy_local_data_dir()
+    {
+        let old = old_dir.join(filename);
+        if old != target && old.is_file() {
+            if let Some(parent) = target.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::copy(&old, &target);
+        }
+    }
+    Ok(target)
+}
+
+/// Ruta del archivo de preferencias.
+pub fn app_settings_path() -> Result<PathBuf, String> {
+    migrate_data_file("settings.json")
 }
 
 /// Formato en disco de las preferencias.
@@ -250,7 +285,8 @@ pub fn preferences_json(preferences: &Preferences) -> Value {
             "minute_of_day": preferences.daily_routine.minute_of_day,
             "action": preferences.daily_routine.action.as_str(),
             "last_run_day": preferences.daily_routine.last_run_day,
-        }
+        },
+        "timer_due_unix": preferences.timer_due_unix,
     })
 }
 
@@ -314,6 +350,7 @@ pub fn preferences_from_json(value: &Value) -> Result<Preferences, String> {
         cloud_mac: string_value(cloud.get("mac_address")).unwrap_or_default(),
         cloud_white_range,
         daily_routine: daily_routine_from_json(value.get("daily_routine"))?,
+        timer_due_unix: value.get("timer_due_unix").and_then(Value::as_u64),
     })
 }
 
@@ -715,6 +752,122 @@ pub fn local_day_and_minute() -> (u32, u16) {
     let day = (now.as_secs() / 86_400) as u32 + 19_700_000;
     let minute = ((now.as_secs() % 86_400) / 60) as u16;
     (day, minute)
+}
+
+/// Lee o cambia si WiZ Tray arranca automáticamente con Windows (en la bandeja).
+#[cfg(windows)]
+pub fn autostart_enabled() -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_READ, RegCloseKey, RegOpenKeyExW, RegQueryValueExW,
+    };
+
+    let subkey: Vec<u16> =
+        std::ffi::OsStr::new("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+    let name: Vec<u16> = std::ffi::OsStr::new("WiZ Tray")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut key: HKEY = std::ptr::null_mut();
+    let opened =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut key) };
+    if opened != 0 {
+        return false;
+    }
+    let mut size = 0_u32;
+    let exists = unsafe {
+        RegQueryValueExW(
+            key,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut size,
+        ) == 0
+    };
+    unsafe { RegCloseKey(key) };
+    exists && size > 0
+}
+
+#[cfg(not(windows))]
+pub fn autostart_enabled() -> bool {
+    false
+}
+
+#[cfg(windows)]
+pub fn set_autostart(enabled: bool) -> Result<(), String> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Registry::{
+        HKEY, HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
+        RegOpenKeyExW, RegSetValueExW,
+    };
+
+    let subkey: Vec<u16> =
+        std::ffi::OsStr::new("Software\\Microsoft\\Windows\\CurrentVersion\\Run")
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+    let name: Vec<u16> = std::ffi::OsStr::new("WiZ Tray")
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let mut key: HKEY = std::ptr::null_mut();
+    let opened = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_SET_VALUE,
+            &mut key,
+        )
+    };
+    if opened != 0 {
+        return Err("No pude abrir el registro de inicio de Windows.".to_string());
+    }
+    let result = if enabled {
+        let exe = env::current_exe()
+            .map_err(|_| "No pude localizar el ejecutable de WiZ Tray.".to_string())?;
+        let command = format!("\"{}\" --tray", exe.to_string_lossy());
+        let wide: Vec<u16> = std::ffi::OsStr::new(&command)
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        let bytes =
+            unsafe { std::slice::from_raw_parts(wide.as_ptr() as *const u8, wide.len() * 2) };
+        let status = unsafe {
+            RegSetValueExW(
+                key,
+                name.as_ptr(),
+                0,
+                REG_SZ,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err("Windows no permitió activar el inicio automático.".to_string())
+        }
+    } else {
+        let status = unsafe { RegDeleteValueW(key, name.as_ptr()) };
+        // ERROR_FILE_NOT_FOUND (2) significa que ya no existía.
+        if status == 0 || status == 2 {
+            Ok(())
+        } else {
+            Err("Windows no permitió desactivar el inicio automático.".to_string())
+        }
+    };
+    unsafe { RegCloseKey(key) };
+    result
+}
+
+#[cfg(not(windows))]
+pub fn set_autostart(_enabled: bool) -> Result<(), String> {
+    Err("El inicio automático solo está disponible en Windows.".to_string())
 }
 
 /// Acción que la rutina diaria debe ejecutar ahora, si toca.

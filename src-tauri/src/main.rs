@@ -36,6 +36,7 @@ pub fn run() {
             appstate::save_cloud_oauth,
             appstate::clear_cloud_session_command,
             appstate::set_routine,
+            appstate::set_autostart,
             appstate::start_timer,
             appstate::cancel_timer,
             updates::check_update,
@@ -44,7 +45,10 @@ pub fn run() {
         .setup(|app| {
             build_tray(app.handle())?;
             spawn_poller(app.handle().clone());
-            show_window(app.handle());
+            // Con --tray (inicio automático con Windows) arranca silencioso en la bandeja.
+            if !std::env::args().any(|arg| arg == "--tray") {
+                show_window(app.handle());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -198,6 +202,9 @@ fn spawn_poller(app: AppHandle) {
                 let result = connections.perform(backend, &Action::Off);
                 let mut guard = shared.lock().expect("estado de WiZ Tray");
                 guard.timer_due = None;
+                guard.preferences.timer_due_unix = None;
+                guard.draft.timer_due_unix = None;
+                let _ = state::save_preferences(&guard.preferences);
                 match result {
                     Ok(pilot) => {
                         appstate::apply_pilot(&mut guard, pilot);

@@ -51,13 +51,17 @@ pub async fn install_update(app: AppHandle) -> Result<(), String> {
         .map_err(|error| format!("No pude buscar actualizaciones: {error}"))?
         .ok_or_else(|| "Ya tienes la última versión.".to_string())?;
     let mut done = 0_u64;
+    let app_for_exit = app.clone();
     update
         .download_and_install(
             |chunk, total| {
                 done += chunk as u64;
                 let _ = app.emit("update-progress", Progress { done, total });
             },
-            || {},
+            move || {
+                // Cierra la app de bandeja antes de que NSIS reemplace el ejecutable.
+                app_for_exit.exit(0);
+            },
         )
         .await
         .map_err(|error| format!("No pude instalar la actualización: {error}"))?;

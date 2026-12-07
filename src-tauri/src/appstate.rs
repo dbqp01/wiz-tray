@@ -2,7 +2,7 @@
 
 use std::{
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::Serialize;
@@ -47,6 +47,15 @@ impl AppState {
         let cloud_oauth = load_cloud_credentials().ok().flatten();
         let connections =
             state::build_connections(&preferences, cloud_oauth.clone()).unwrap_or_default();
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let timer_due = preferences
+            .timer_due_unix
+            .and_then(|due| due.checked_sub(now_unix))
+            .filter(|left| *left > 0)
+            .map(|left| Instant::now() + Duration::from_secs(left));
         Self {
             draft: preferences.clone(),
             preferences,
@@ -56,7 +65,7 @@ impl AppState {
             brightness: 100,
             temperature: 4000,
             color: [255, 226, 176],
-            timer_due: None,
+            timer_due,
             status: "Listo".to_string(),
             error: None,
             busy_count: 0,
@@ -107,6 +116,7 @@ pub struct Snapshot {
     pub error: Option<String>,
     pub busy: bool,
     pub routine: DailyRoutine,
+    pub autostart: bool,
     pub local_ip: String,
     pub local_mac: String,
     pub local_export: String,
@@ -168,6 +178,7 @@ fn snapshot_of(state: &AppState) -> Snapshot {
         error: state.error.clone(),
         busy: state.is_busy(),
         routine: state.preferences.daily_routine.clone(),
+        autostart: state::autostart_enabled(),
         local_ip: state.draft.local_ip.clone(),
         local_mac: state.draft.local_mac.clone(),
         local_export: state.draft.local_export.clone(),
@@ -437,11 +448,32 @@ pub fn set_routine(
     Ok(snapshot_of(&guard))
 }
 
-/// Programa el apagado automático.
+/// Activa o desactiva el arranque automático con Windows (oculto en la bandeja).
+#[tauri::command]
+pub fn set_autostart(enabled: bool, state: State<'_, Shared>) -> Result<Snapshot, String> {
+    state::set_autostart(enabled)?;
+    let mut guard = state.lock().expect("estado de WiZ Tray");
+    guard.status = if enabled {
+        "WiZ Tray se abrirá con Windows".to_string()
+    } else {
+        "Inicio automático desactivado".to_string()
+    };
+    Ok(snapshot_of(&guard))
+}
+
+/// Programa el apagado automático y lo persiste para sobrevivir reinicios/actualizaciones.
 #[tauri::command]
 pub fn start_timer(minutes: u16, state: State<'_, Shared>) -> Snapshot {
     let mut guard = state.lock().expect("estado de WiZ Tray");
-    guard.timer_due = Some(Instant::now() + Duration::from_secs(u64::from(minutes) * 60));
+    let secs = u64::from(minutes) * 60;
+    guard.timer_due = Some(Instant::now() + Duration::from_secs(secs));
+    let due_unix = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() + secs)
+        .ok();
+    guard.preferences.timer_due_unix = due_unix;
+    guard.draft.timer_due_unix = due_unix;
+    let _ = state::save_preferences(&guard.preferences);
     guard.status = format!("Apagado programado en {minutes} minutos");
     snapshot_of(&guard)
 }
@@ -451,6 +483,9 @@ pub fn start_timer(minutes: u16, state: State<'_, Shared>) -> Snapshot {
 pub fn cancel_timer(state: State<'_, Shared>) -> Snapshot {
     let mut guard = state.lock().expect("estado de WiZ Tray");
     guard.timer_due = None;
+    guard.preferences.timer_due_unix = None;
+    guard.draft.timer_due_unix = None;
+    let _ = state::save_preferences(&guard.preferences);
     guard.status = "Temporizador cancelado".to_string();
     snapshot_of(&guard)
 }

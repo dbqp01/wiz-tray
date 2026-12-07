@@ -277,6 +277,7 @@ function renderSettings(snapshot) {
 
   const routine = snapshot.routine;
   $("routineEnabled").checked = routine.enabled;
+  $("autostartEnabled").checked = Boolean(snapshot.autostart);
   keep("routineAction", routine.action);
   const hour = Math.floor(routine.minute_of_day / 60);
   const minute = routine.minute_of_day % 60;
@@ -762,6 +763,7 @@ function saveRoutine() {
 
 on("routineSaveBtn", "click", saveRoutine);
 on("routineEnabled", "change", saveRoutine);
+on("autostartEnabled", "change", () => run("set_autostart", { enabled: $("autostartEnabled").checked }));
 
 /* ---------- conexión local: descubrimiento automático ---------- */
 
@@ -1103,6 +1105,11 @@ function demoInvoke(command, args = {}) {
       action: args.action,
     };
     next.status = "Rutina diaria guardada";
+    return next;
+  }
+  if (command === "set_autostart") {
+    next.autostart = Boolean(args.enabled);
+    next.status = next.autostart ? "WiZ Tray se abrirá con Windows" : "Inicio automático desactivado";
     return next;
   }
   if (command === "set_backend") {

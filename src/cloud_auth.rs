@@ -1,5 +1,4 @@
 use std::{
-    env,
     fs::{self, File},
     io::{Read, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -488,10 +487,7 @@ fn oauth_path() -> Result<PathBuf, String> {
 }
 
 fn data_path(file: &str) -> Result<PathBuf, String> {
-    env::var_os("LOCALAPPDATA")
-        .map(PathBuf::from)
-        .map(|path| path.join("WiZ Tray").join(file))
-        .ok_or_else(|| "Windows no expuso el almacenamiento local de WiZ Tray.".to_string())
+    crate::state::migrate_data_file(file)
 }
 
 pub(super) fn save_oauth_config(oauth: &CloudOAuthConfig) -> Result<(), String> {
