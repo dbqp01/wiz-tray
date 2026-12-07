@@ -31,13 +31,17 @@ pub struct AppState {
     pub timer_due: Option<Instant>,
     pub status: String,
     pub error: Option<String>,
-    pub busy: bool,
+    pub busy_count: usize,
     pub show_all_scenes: bool,
     /// Sube con cada lectura aplicada: el sondeo descarta lo que leyó si otra llegó antes.
     pub revision: u64,
 }
 
 impl AppState {
+    pub fn is_busy(&self) -> bool {
+        self.busy_count > 0
+    }
+
     fn new() -> Self {
         let preferences = state::load_preferences().unwrap_or_default();
         let cloud_oauth = load_cloud_credentials().ok().flatten();
@@ -55,7 +59,7 @@ impl AppState {
             timer_due: None,
             status: "Listo".to_string(),
             error: None,
-            busy: false,
+            busy_count: 0,
             show_all_scenes: true,
             revision: 0,
         }
@@ -162,7 +166,7 @@ fn snapshot_of(state: &AppState) -> Snapshot {
         timer_left,
         status: state.status.clone(),
         error: state.error.clone(),
-        busy: state.busy,
+        busy: state.is_busy(),
         routine: state.preferences.daily_routine.clone(),
         local_ip: state.draft.local_ip.clone(),
         local_mac: state.draft.local_mac.clone(),
@@ -262,20 +266,23 @@ pub async fn perform(
             Action::Color(red, green, blue) => guard.color = [*red, *green, *blue],
             _ => {}
         }
-        guard.busy = true;
+        guard.busy_count += 1;
         guard.error = None;
     }
     let description = describe(&action);
     let result =
         tauri::async_runtime::spawn_blocking(move || connections.perform(backend, &action))
             .await
-            .map_err(|error| format!("No pude ejecutar la acción: {error}"))?;
+            .map_err(|error| format!("No pude ejecutar la acción: {error}"));
     let mut guard = state.lock().expect("estado de WiZ Tray");
-    guard.busy = false;
+    guard.busy_count = guard.busy_count.saturating_sub(1);
     match result {
-        Ok(pilot) => {
+        Ok(Ok(pilot)) => {
             apply_pilot(&mut guard, pilot);
             guard.status = description;
+        }
+        Ok(Err(error)) => {
+            guard.error = Some(error);
         }
         Err(error) => {
             guard.error = Some(error);
@@ -412,11 +419,16 @@ pub fn set_routine(
     state: State<'_, Shared>,
 ) -> Result<Snapshot, String> {
     let mut guard = state.lock().expect("estado de WiZ Tray");
+    let last_run_day = if guard.preferences.daily_routine.minute_of_day == minute_of_day {
+        guard.preferences.daily_routine.last_run_day
+    } else {
+        None
+    };
     let routine = DailyRoutine {
         enabled,
         minute_of_day,
         action: RoutineAction::from_str(Some(action.as_str()))?,
-        last_run_day: guard.preferences.daily_routine.last_run_day,
+        last_run_day,
     };
     guard.draft.daily_routine = routine.clone();
     guard.preferences.daily_routine = routine;
@@ -439,7 +451,7 @@ pub fn start_timer(minutes: u16, state: State<'_, Shared>) -> Snapshot {
 pub fn cancel_timer(state: State<'_, Shared>) -> Snapshot {
     let mut guard = state.lock().expect("estado de WiZ Tray");
     guard.timer_due = None;
-    guard.status = "Rutina cancelada".to_string();
+    guard.status = "Temporizador cancelado".to_string();
     snapshot_of(&guard)
 }
 

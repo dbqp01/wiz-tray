@@ -1,6 +1,7 @@
 use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, SocketAddrV4, UdpSocket},
+    sync::OnceLock,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -266,26 +267,27 @@ pub fn perform(config: &LightConfig, action: &Action) -> Result<Pilot, String> {
     if matches!(action, Action::Connect) {
         return Err("Conectar con Google solo está disponible para WiZ Cloud.".to_string());
     }
+    let socket = open_light_socket(config)?;
     if matches!(action, Action::Refresh) {
-        return get_pilot(config);
+        return get_pilot_on(&socket, config);
     }
     if matches!(action, Action::Exit) {
         return Err("acción no válida".to_string());
     }
 
-    get_pilot(config)?;
+    get_pilot_on(&socket, config)?;
     let (fields, expected) =
         command_fields(action).ok_or_else(|| "acción WiZ no reconocida".to_string())?;
-    let response = exchange(config, "setPilot", &fields)?;
+    let response = exchange_on(&socket, config, "setPilot", &fields)?;
     if response.get("success") == Some(&Value::Bool(false)) {
         return Err("WiZ rechazó el comando".to_string());
     }
 
     let mut last_error = "El foco no confirmó el cambio.".to_string();
-    // En local el foco contesta en decenas de ms: sondear corto confirma antes con el mismo plazo total.
-    for _ in 0..16 {
-        thread::sleep(Duration::from_millis(120));
-        match get_pilot(config) {
+    // En local el foco contesta en decenas de ms: primer sondeo corto (40 ms) y luego 120 ms.
+    for attempt in 0..16 {
+        thread::sleep(Duration::from_millis(if attempt == 0 { 40 } else { 120 }));
+        match get_pilot_on(&socket, config) {
             Ok(pilot) if pilot.matches(expected) => return Ok(pilot),
             Ok(_) => last_error = "El foco respondió, pero el estado no coincide.".to_string(),
             Err(error) => last_error = error,
@@ -315,6 +317,18 @@ pub fn perform_cloud(config: &CloudConfig, action: &Action) -> Result<Pilot, Str
     }
 }
 
+fn cloud_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(8)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
+}
+
 fn perform_cloud_with_token(
     config: &CloudConfig,
     action: &Action,
@@ -329,22 +343,17 @@ fn perform_cloud_with_token(
         return Err("acción no válida".to_string());
     }
 
-    let agent_config = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build();
-    let agent: ureq::Agent = agent_config.into();
+    let agent = cloud_agent();
     let base_url = base_url.trim_end_matches('/');
     let home_url = format!("{base_url}/api/v2/home/{}", config.home_id);
     let pilot_url = format!("{base_url}/api/v2/light/{}/pilot", config.device_id);
-    let get_pilot = || cloud_get_pilot(&agent, config, token, &home_url);
+    let get_pilot = || cloud_get_pilot(agent, config, token, &home_url);
     if matches!(action, Action::Refresh) {
         return get_pilot();
     }
 
     let body = cloud_command_body(action)?;
-    let response = cloud_request(&agent, config, token, &pilot_url, Some(&body))?;
+    let response = cloud_request(agent, config, token, &pilot_url, Some(&body))?;
     if response.get("success") == Some(&Value::Bool(false)) {
         return Err("WiZ Cloud rechazó el comando.".to_string());
     }
@@ -683,8 +692,20 @@ fn command_fields(action: &Action) -> Option<(Vec<(&'static str, Value)>, Expect
     }
 }
 
-fn get_pilot(config: &LightConfig) -> Result<Pilot, String> {
-    let result = exchange(config, "getPilot", &[])?;
+fn open_light_socket(config: &LightConfig) -> Result<UdpSocket, String> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
+        .map_err(|error| format!("No pude abrir el control local: {error}"))?;
+    socket
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .map_err(|error| error.to_string())?;
+    socket
+        .connect(SocketAddrV4::new(config.ip, DEVICE_PORT))
+        .map_err(|error| format!("No pude llegar al foco: {error}"))?;
+    Ok(socket)
+}
+
+fn get_pilot_on(socket: &UdpSocket, config: &LightConfig) -> Result<Pilot, String> {
+    let result = exchange_on(socket, config, "getPilot", &[])?;
     let mac = result
         .get("mac")
         .and_then(Value::as_str)
@@ -721,16 +742,13 @@ fn verify_device_mac(expected: &str, observed: &str) -> Result<(), String> {
     }
 }
 
-fn exchange(config: &LightConfig, method: &str, fields: &[(&str, Value)]) -> Result<Value, String> {
+fn exchange_on(
+    socket: &UdpSocket,
+    config: &LightConfig,
+    method: &str,
+    fields: &[(&str, Value)],
+) -> Result<Value, String> {
     let payload = request_payload(method, fields, &config.key)?;
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
-        .map_err(|error| format!("No pude abrir el control local: {error}"))?;
-    socket
-        .set_read_timeout(Some(Duration::from_secs(2)))
-        .map_err(|error| error.to_string())?;
-    socket
-        .connect(SocketAddrV4::new(config.ip, DEVICE_PORT))
-        .map_err(|error| format!("No pude llegar al foco: {error}"))?;
     socket
         .send(payload.as_bytes())
         .map_err(|error| format!("No pude enviar el comando: {error}"))?;
@@ -749,19 +767,32 @@ fn exchange(config: &LightConfig, method: &str, fields: &[(&str, Value)]) -> Res
         .ok_or_else(|| "WiZ devolvió una respuesta incompleta.".to_string())
 }
 
-/// Escanea la /24 local con `getPilot` sin firma. Algunos firmwares exigen HMAC y no responderán.
+/// Escanea la red local por broadcast UDP y por la /24 local con `getPilot` sin firma.
+/// Algunos firmwares exigen HMAC y no responderán.
 pub fn discover_lights() -> Result<Vec<DiscoveredLight>, String> {
-    let local_ip = local_ipv4()?;
     let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))
         .map_err(|error| format!("No pude abrir el descubrimiento local: {error}"))?;
     socket
         .set_nonblocking(true)
         .map_err(|error| error.to_string())?;
     let payload = unsigned_request("getPilot", &[])?;
-    let base = u32::from(local_ip) & 0xFFFF_FF00;
-    for host in 1..=254_u32 {
-        let ip = Ipv4Addr::from(base | host);
-        let _ = socket.send_to(payload.as_bytes(), SocketAddrV4::new(ip, DEVICE_PORT));
+    let broadcast_sent = socket.set_broadcast(true).is_ok()
+        && socket
+            .send_to(
+                payload.as_bytes(),
+                SocketAddrV4::new(Ipv4Addr::BROADCAST, DEVICE_PORT),
+            )
+            .is_ok();
+    match local_ipv4() {
+        Ok(local_ip) => {
+            let base = u32::from(local_ip) & 0xFFFF_FF00;
+            for host in 1..=254_u32 {
+                let ip = Ipv4Addr::from(base | host);
+                let _ = socket.send_to(payload.as_bytes(), SocketAddrV4::new(ip, DEVICE_PORT));
+            }
+        }
+        Err(error) if !broadcast_sent => return Err(error),
+        Err(_) => {}
     }
     let deadline = Instant::now() + Duration::from_millis(1800);
     // Los focos contestan casi a la vez: tras 500 ms sin respuestas nuevas ya no llegan más.

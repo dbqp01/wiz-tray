@@ -718,7 +718,37 @@ pub fn local_day_and_minute() -> (u32, u16) {
 }
 
 /// Acción que la rutina diaria debe ejecutar ahora, si toca.
+/// Acepta una ventana de 5 minutos tras la hora programada para no perder la
+/// ejecución por pequeñas derivas del hilo de fondo o latencia de red.
 pub fn routine_action_due(routine: &DailyRoutine, today: u32, minute: u16) -> Option<Action> {
-    (routine.enabled && routine.minute_of_day == minute && routine.last_run_day != Some(today))
+    let within_window =
+        minute >= routine.minute_of_day && minute <= routine.minute_of_day.saturating_add(5);
+    (routine.enabled && within_window && routine.last_run_day != Some(today))
         .then(|| routine.action.action())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn routine_fires_within_grace_window_once_per_day() {
+        let routine = DailyRoutine {
+            enabled: true,
+            minute_of_day: 22 * 60,
+            action: RoutineAction::Off,
+            last_run_day: None,
+        };
+        assert!(routine_action_due(&routine, 20260101, 22 * 60 - 1).is_none());
+        assert!(routine_action_due(&routine, 20260101, 22 * 60).is_some());
+        assert!(routine_action_due(&routine, 20260101, 22 * 60 + 2).is_some());
+        assert!(routine_action_due(&routine, 20260101, 22 * 60 + 6).is_none());
+
+        let ran = DailyRoutine {
+            last_run_day: Some(20260101),
+            ..routine
+        };
+        assert!(routine_action_due(&ran, 20260101, 22 * 60).is_none());
+        assert!(routine_action_due(&ran, 20260102, 22 * 60).is_some());
+    }
 }

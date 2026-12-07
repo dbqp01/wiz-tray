@@ -20,6 +20,16 @@ navigator.userAgentData
   .catch(() => {});
 
 const AMBER = [245, 181, 68];
+const COLOR_NAMES = [
+  "Azul océano",
+  "Rosa",
+  "Naranja",
+  "Violeta",
+  "Ámbar",
+  "Verde",
+  "Lavanda",
+  "Rojo",
+];
 
 let state = null;
 let timerSeconds = null;
@@ -133,7 +143,9 @@ function render(snapshot) {
     : pilot.state
       ? currentScene
         ? currentScene.name
-        : `Blanco · ${pilot.temp ?? snapshot.temperature} K`
+        : pilot.color
+          ? `Color · ${toHex(pilot.color).toUpperCase()}`
+          : `Blanco · ${pilot.temp ?? snapshot.temperature} K`
       : "Apagado";
   $("powerBtn").disabled = !pilot;
   $("powerBtn").setAttribute("aria-pressed", String(Boolean(pilot?.state)));
@@ -146,9 +158,18 @@ function render(snapshot) {
   if (document.activeElement !== temperature) temperature.value = snapshot.temperature;
   $("temperatureValue").textContent = `${snapshot.temperature} K`;
 
-  $("stamp").textContent = pilot?.rssi != null ? `${pilot.rssi} dBm` : "";
+  const stamp = $("stamp");
+  if (pilot?.rssi != null) {
+    const quality = pilot.rssi >= -55 ? "excelente" : pilot.rssi >= -67 ? "buena" : pilot.rssi >= -78 ? "media" : "débil";
+    stamp.textContent = `Wi-Fi ${quality}`;
+    stamp.title = `Señal Wi-Fi: ${pilot.rssi} dBm`;
+  } else {
+    stamp.textContent = "";
+    stamp.title = "";
+  }
   $("statusText").textContent = snapshot.busy ? "Trabajando…" : snapshot.status || "Listo";
   $("errorText").textContent = snapshot.error ?? "";
+  $("errorText").title = snapshot.error ?? "";
   document.body.classList.toggle("is-busy", Boolean(snapshot.busy));
 
   renderSettings(snapshot);
@@ -175,6 +196,10 @@ function setBrightness(value, { instant = false } = {}) {
   if (document.activeElement !== slider) slider.value = value;
   slider.style.setProperty("--v", value);
   $("lampBtn").setAttribute("aria-valuenow", value);
+  $("lampBtn").setAttribute(
+    "aria-valuetext",
+    !state?.pilot ? "Sin conexión" : isOn() ? `${value} %` : "Apagado",
+  );
   $("lampBtn").style.setProperty("--lv", isOn() ? value / 100 : 0);
   const label = $("brightnessValue");
   const on = isOn() || !state?.pilot;
@@ -209,6 +234,7 @@ function renderSettings(snapshot) {
   keep("localExport", snapshot.local_export);
   keep("localIp", snapshot.local_ip);
   keep("localMac", snapshot.local_mac);
+  keep("deviceNameInput", snapshot.device_name);
   keep("cloudDeviceId", snapshot.cloud_device_id);
   keep("cloudHomeId", snapshot.cloud_home_id);
   keep("cloudMac", snapshot.cloud_mac);
@@ -272,8 +298,9 @@ function renderColors(snapshot) {
     button.className = "swatch";
     button.style.setProperty("--dot", `rgb(${color.join(" ")})`);
     button.style.setProperty("--i", index);
-    button.setAttribute("aria-label", `Color ${toHex(color)}`);
-    button.title = toHex(color);
+    const label = COLOR_NAMES[index] ?? `Color ${toHex(color)}`;
+    button.setAttribute("aria-label", label);
+    button.title = label;
     button.dataset.hex = toHex(color);
     button.addEventListener("click", () => {
       paint(color, powerOf(state?.brightness ?? 100) || 1, null);
@@ -417,15 +444,21 @@ function markScene(id) {
 
 function renderTimer() {
   const chip = $("timerChip");
+  const pill = $("homeTimerPill");
+  const cancelBtn = $("timerCancelBtn");
   const armed = timerSeconds !== null && timerSeconds !== undefined;
   chip.classList.toggle("chip--ok", armed);
+  cancelBtn.hidden = !armed;
+  pill.hidden = !armed;
   if (!armed) {
     chip.textContent = "Sin programar";
     return;
   }
   const minutes = Math.floor(timerSeconds / 60);
   const seconds = timerSeconds % 60;
-  chip.textContent = `Apaga en ${minutes}:${String(seconds).padStart(2, "0")}`;
+  const formatted = `${minutes}:${String(seconds).padStart(2, "0")}`;
+  chip.textContent = `Apaga en ${formatted}`;
+  pill.textContent = `Apaga ${formatted}`;
 }
 
 /* ---------- acciones ---------- */
@@ -529,6 +562,8 @@ on("settingsBtn", "click", () =>
   goTo(document.querySelector(".app").dataset.panel === "settings" ? "home" : "settings"),
 );
 
+on("homeTimerPill", "click", () => goTo("settings"));
+
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && document.querySelector(".app").dataset.panel === "settings") goTo("home");
 });
@@ -606,7 +641,7 @@ light.addEventListener("keydown", (event) => {
 on("brightness", "input", (event) => {
   const value = Number(event.target.value);
   setBrightness(value, { instant: true });
-  paint(liveColor(), powerOf(value));
+  paint(liveColor(), powerOf(value) || Math.max(0.15, value / 100));
 });
 
 on("brightness", "change", (event) => {
@@ -639,14 +674,17 @@ on("timerStartBtn", "click", () => {
 
 on("timerCancelBtn", "click", () => run("cancel_timer"));
 
-on("routineSaveBtn", "click", () => {
+function saveRoutine() {
   const [hour, minute] = $("routineTime").value.split(":").map(Number);
   run("set_routine", {
     enabled: $("routineEnabled").checked,
     minuteOfDay: (hour || 0) * 60 + (minute || 0),
     action: $("routineAction").value,
   });
-});
+}
+
+on("routineSaveBtn", "click", saveRoutine);
+on("routineEnabled", "change", saveRoutine);
 
 /* ---------- conexión local: descubrimiento automático ---------- */
 

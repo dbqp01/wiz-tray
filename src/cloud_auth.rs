@@ -6,6 +6,7 @@ use std::{
     os::windows::ffi::OsStrExt,
     path::PathBuf,
     ptr::{null, null_mut},
+    sync::{Mutex, OnceLock},
     thread,
     time::{Duration, Instant},
 };
@@ -38,6 +39,49 @@ const OAUTH_PREFIX: &[u8] = b"WiZ Tray OAuth v1\n";
 const OAUTH_FILE: &str = "cloud-oauth";
 const TOKEN_LIMIT: usize = 16 * 1024;
 const CALLBACK_WAIT: Duration = Duration::from_secs(300);
+const DEFAULT_TOKEN_TTL_SECS: u64 = 300;
+const TOKEN_REFRESH_MARGIN_SECS: u64 = 60;
+
+struct CachedAccessToken {
+    token: String,
+    expires_at: Instant,
+}
+
+fn token_cache() -> &'static Mutex<Option<CachedAccessToken>> {
+    static CACHE: OnceLock<Mutex<Option<CachedAccessToken>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn cache_access_token(token: &str, response: &Value) {
+    let ttl = response
+        .get("expires_in")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_TOKEN_TTL_SECS);
+    let usable = ttl.saturating_sub(TOKEN_REFRESH_MARGIN_SECS);
+    if usable == 0 {
+        return;
+    }
+    if let Ok(mut guard) = token_cache().lock() {
+        *guard = Some(CachedAccessToken {
+            token: token.to_owned(),
+            expires_at: Instant::now() + Duration::from_secs(usable),
+        });
+    }
+}
+
+fn cached_access_token() -> Option<String> {
+    let guard = token_cache().lock().ok()?;
+    guard
+        .as_ref()
+        .filter(|entry| Instant::now() < entry.expires_at)
+        .map(|entry| entry.token.clone())
+}
+
+fn clear_cached_access_token() {
+    if let Ok(mut guard) = token_cache().lock() {
+        *guard = None;
+    }
+}
 
 pub(super) fn connect(config: &CloudConfig) -> Result<String, String> {
     let oauth = oauth_config(config)?;
@@ -72,11 +116,15 @@ pub(super) fn connect(config: &CloudConfig) -> Result<String, String> {
     let access_token = required_string(&token, "access_token", "WiZ")?;
     let refresh_token = required_string(&token, "refresh_token", "WiZ")?;
     save_refresh_token(&refresh_token)?;
+    cache_access_token(access_token, &token);
     Ok(access_token.to_owned())
 }
 
 pub(super) fn access_token(config: &CloudConfig) -> Result<String, String> {
     let oauth = oauth_config(config)?;
+    if let Some(cached) = cached_access_token() {
+        return Ok(cached);
+    }
     let refresh_token = load_refresh_token()?;
     let token = exchange_wiz_token(oauth, &refresh_token_fields(oauth, &refresh_token))?;
     let access_token = required_string(&token, "access_token", "WiZ")?;
@@ -85,6 +133,7 @@ pub(super) fn access_token(config: &CloudConfig) -> Result<String, String> {
             save_refresh_token(next_refresh_token)?;
         }
     }
+    cache_access_token(access_token, &token);
     Ok(access_token.to_owned())
 }
 
@@ -174,13 +223,16 @@ fn refresh_token_fields<'a>(
     ]
 }
 
-fn auth_agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(15)))
-        .max_redirects(0)
-        .http_status_as_error(false)
-        .build()
-        .into()
+fn auth_agent() -> &'static ureq::Agent {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(15)))
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .build()
+            .into()
+    })
 }
 
 fn auth_status_error(service: &str, status: u16, body: &Value) -> String {
@@ -512,6 +564,7 @@ pub(super) fn has_saved_session() -> bool {
 }
 
 pub(super) fn clear_session() -> Result<(), String> {
+    clear_cached_access_token();
     match fs::remove_file(token_path()?) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),

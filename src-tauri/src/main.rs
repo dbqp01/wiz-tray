@@ -91,20 +91,35 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                show_window(tray.app_handle());
+                toggle_window(tray.app_handle());
             }
         })
         .build(app)?;
     Ok(())
 }
 
-/// Muestra la ventana y la trae al frente.
+/// Muestra la ventana y la trae al frente, refrescando el foco en segundo plano.
 fn show_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
+        tray_action(app, Action::Refresh);
     }
+}
+
+/// Alterna la ventana desde el icono de la bandeja: si ya está visible y enfocada, la oculta.
+fn toggle_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let visible = window.is_visible().unwrap_or(false);
+        let minimized = window.is_minimized().unwrap_or(false);
+        let focused = window.is_focused().unwrap_or(false);
+        if visible && !minimized && focused {
+            let _ = window.hide();
+            return;
+        }
+    }
+    show_window(app);
 }
 
 /// Ejecuta una acción desde la bandeja sin bloquear la interfaz.
@@ -122,72 +137,108 @@ fn tray_action(app: &AppHandle, action: Action) {
         let result =
             tauri::async_runtime::spawn_blocking(move || connections.perform(backend, &action))
                 .await;
-        if let Ok(Ok(pilot)) = result {
+        {
             let mut guard = shared.lock().expect("estado de WiZ Tray");
-            appstate::apply_pilot(&mut guard, pilot);
+            match result {
+                Ok(Ok(pilot)) => {
+                    appstate::apply_pilot(&mut guard, pilot);
+                    guard.error = None;
+                }
+                Ok(Err(error)) => {
+                    guard.error = Some(error);
+                }
+                Err(_) => {}
+            }
         }
         appstate::publish(&app, &shared);
     });
 }
 
-/// Hilo de fondo: lee el foco, cumple el temporizador y la rutina diaria.
+/// Hilo de fondo: cumple el temporizador y la rutina diaria cada segundo y sondea
+/// el foco solo cuando la ventana está visible.
 fn spawn_poller(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        let shared = app.state::<Shared>().inner().clone();
-        // En local el foco contesta al instante; Cloud va a la API y se consulta menos.
-        let backend = shared
-            .lock()
-            .expect("estado de WiZ Tray")
-            .preferences
-            .backend;
-        std::thread::sleep(match backend {
-            state::Backend::Cloud => Duration::from_secs(60),
-            state::Backend::Local => Duration::from_secs(4),
-        });
-        let (backend, connections, routine) = {
-            let guard = shared.lock().expect("estado de WiZ Tray");
-            (
-                guard.preferences.backend,
-                guard.connections.clone(),
-                guard.preferences.daily_routine.clone(),
-            )
-        };
-        if !connections.has(backend) {
-            continue;
-        }
-
-        let (today, minute) = state::local_day_and_minute();
-        if let Some(action) = state::routine_action_due(&routine, today, minute) {
-            let _ = connections.perform(backend, &action);
-            let mut guard = shared.lock().expect("estado de WiZ Tray");
-            guard.preferences.daily_routine.last_run_day = Some(today);
-            guard.draft.daily_routine.last_run_day = Some(today);
-            let _ = state::save_preferences(&guard.preferences);
-        }
-
-        let expired = shared
-            .lock()
-            .expect("estado de WiZ Tray")
-            .timer_due
-            .is_some_and(|due| Instant::now() >= due);
-        if expired {
-            let _ = connections.perform(backend, &Action::Off);
-            let mut guard = shared.lock().expect("estado de WiZ Tray");
-            guard.timer_due = None;
-            guard.status = "Apagado automático".to_string();
-        }
-
-        // Mientras la interfaz cambia el foco, una lectura del sondeo traería el estado viejo
-        // y la ventana volvería atrás un instante: se descarta si hay una orden en curso o más nueva.
-        let before = shared.lock().expect("estado de WiZ Tray").revision;
-        if let Ok(pilot) = connections.perform(backend, &Action::Refresh) {
-            let mut guard = shared.lock().expect("estado de WiZ Tray");
-            if guard.busy || guard.revision != before {
+    std::thread::spawn(move || {
+        let mut last_poll = Instant::now() - Duration::from_secs(60);
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let shared = app.state::<Shared>().inner().clone();
+            let (backend, connections, routine, timer_expired) = {
+                let guard = shared.lock().expect("estado de WiZ Tray");
+                let expired = guard.timer_due.is_some_and(|due| Instant::now() >= due);
+                (
+                    guard.preferences.backend,
+                    guard.connections.clone(),
+                    guard.preferences.daily_routine.clone(),
+                    expired,
+                )
+            };
+            if !connections.has(backend) {
                 continue;
             }
-            appstate::apply_pilot(&mut guard, pilot);
+
+            let mut changed = false;
+            let (today, minute) = state::local_day_and_minute();
+            if let Some(action) = state::routine_action_due(&routine, today, minute) {
+                let result = connections.perform(backend, &action);
+                let mut guard = shared.lock().expect("estado de WiZ Tray");
+                match result {
+                    Ok(pilot) => {
+                        appstate::apply_pilot(&mut guard, pilot);
+                        guard.error = None;
+                    }
+                    Err(error) => guard.error = Some(error),
+                }
+                guard.preferences.daily_routine.last_run_day = Some(today);
+                guard.draft.daily_routine.last_run_day = Some(today);
+                let _ = state::save_preferences(&guard.preferences);
+                changed = true;
+            }
+
+            if timer_expired {
+                let result = connections.perform(backend, &Action::Off);
+                let mut guard = shared.lock().expect("estado de WiZ Tray");
+                guard.timer_due = None;
+                match result {
+                    Ok(pilot) => {
+                        appstate::apply_pilot(&mut guard, pilot);
+                        guard.status = "Apagado automático".to_string();
+                        guard.error = None;
+                    }
+                    Err(error) => guard.error = Some(error),
+                }
+                changed = true;
+            }
+
+            let visible = app
+                .get_webview_window("main")
+                .and_then(|window| window.is_visible().ok())
+                .unwrap_or(false);
+            if !visible {
+                continue;
+            }
+
+            let interval = match backend {
+                state::Backend::Cloud => Duration::from_secs(60),
+                state::Backend::Local => Duration::from_secs(4),
+            };
+            if last_poll.elapsed() >= interval {
+                last_poll = Instant::now();
+                // Mientras la interfaz cambia el foco, una lectura del sondeo traería el estado viejo
+                // y la ventana volvería atrás un instante: se descarta si hay una orden en curso o más nueva.
+                let before = shared.lock().expect("estado de WiZ Tray").revision;
+                if let Ok(pilot) = connections.perform(backend, &Action::Refresh) {
+                    let mut guard = shared.lock().expect("estado de WiZ Tray");
+                    if !guard.is_busy() && guard.revision == before {
+                        appstate::apply_pilot(&mut guard, pilot);
+                        changed = true;
+                    }
+                }
+            }
+
+            if changed {
+                appstate::publish(&app, &shared);
+            }
         }
-        appstate::publish(&app, &shared);
     });
 }
 

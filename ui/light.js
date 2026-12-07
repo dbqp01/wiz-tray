@@ -43,6 +43,16 @@
   const linHex = (c) => `#${c.map((v) => Math.round(Math.min(1, Math.max(0, srgb(v))) * 255).toString(16).padStart(2, "0")).join("")}`;
   const lerp = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
   const luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const linToLab = ([r, g, b]) => {
+    const l = Math.cbrt(Math.max(0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b));
+    const m = Math.cbrt(Math.max(0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b));
+    const s = Math.cbrt(Math.max(0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b));
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  };
 
   /* Un color suelto (blancos y colores elegidos) se convierte en paleta tonal de su mismo tono. */
   function tonal(rgb) {
@@ -71,16 +81,7 @@ fn noise(p: vec2f) -> f32 {
   return mix(mix(hash(i), hash(i + vec2f(1, 0)), s.x), mix(hash(i + vec2f(0, 1)), hash(i + vec2f(1, 1)), s.x), s.y);
 }
 fn fbm(p0: vec2f) -> f32 { var p = p0; var a = 0.5; var v = 0.0; for (var k = 0; k < 3; k++) { v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
-// OKLab: mezclar aquí evita que el paso entre dos tonos se ensucie de gris.
-fn toLab(c: vec3f) -> vec3f {
-  let l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
-  let m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
-  let s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
-  let q = pow(max(vec3f(l, m, s), vec3f(0.0)), vec3f(1.0 / 3.0));
-  return vec3f(0.2104542553 * q.x + 0.7936177850 * q.y - 0.0040720468 * q.z,
-               1.9779984951 * q.x - 2.4285922050 * q.y + 0.4505937099 * q.z,
-               0.0259040371 * q.x + 0.7827717662 * q.y - 0.8086757660 * q.z);
-}
+// OKLab: c0..c2 llegan ya en OKLab desde JS para evitar 9 pow() por píxel.
 fn toLin(o: vec3f) -> vec3f {
   let l = o.x + 0.3963377774 * o.y + 0.2158037573 * o.z;
   let m = o.x - 0.1055613458 * o.y - 0.0638541728 * o.z;
@@ -91,9 +92,8 @@ fn toLin(o: vec3f) -> vec3f {
               -0.0041960863 * q.x - 0.7034186147 * q.y + 1.7076147010 * q.z);
 }
 fn pal(t: f32) -> vec3f {
-  let a = toLab(u.c0.rgb); let b = toLab(u.c1.rgb); let c = toLab(u.c2.rgb);
   let x = clamp(t, 0.0, 1.0);
-  return toLin(select(mix(b, c, x * 2.0 - 1.0), mix(a, b, x * 2.0), x < 0.5));
+  return toLin(select(mix(u.c1.rgb, u.c2.rgb, x * 2.0 - 1.0), mix(u.c0.rgb, u.c1.rgb, x * 2.0), x < 0.5));
 }
 // Cada bucle devuelve (posición en la paleta, intensidad). T recorre 0..TAU en un periodo.
 fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
@@ -242,7 +242,7 @@ fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
       fallback.style.setProperty("--p", (0.06 + now.power * 0.94).toFixed(3));
       return;
     }
-    const [c0, c1, c2] = now.pal;
+    const [c0, c1, c2] = now.pal.map(linToLab);
     gpu.data.set([canvas.width, canvas.height, reduce.matches ? 0 : t, now.power, ...c0, 0, ...c1, 0, ...c2, 0,
       ...origin, Math.min(1, t - igniteAt), blend, look.mode, prev.mode, look.period, prev.period]);
     gpu.device.queue.writeBuffer(gpu.ubuf, 0, gpu.data);

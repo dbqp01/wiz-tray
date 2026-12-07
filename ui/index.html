@@ -16,6 +16,7 @@
           <span class="bar__via" id="backendChip">Casa por Wi-Fi</span>
         </div>
         <div class="bar__tools">
+          <button class="timer-pill num" id="homeTimerPill" hidden title="Apagado automático activo. Clic para editar en Ajustes"></button>
           <button class="iconbtn" id="powerBtn" title="Encender o apagar" aria-label="Encender o apagar" aria-pressed="false">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.8v5.4" /><path d="M4.6 3.8a5.2 5.2 0 1 0 6.8 0" /></svg>
           </button>
@@ -215,9 +216,10 @@
               <button class="preset" data-minutes="30">30 min</button>
               <button class="preset" data-minutes="60">1 h</button>
               <button class="preset" data-minutes="120">2 h</button>
+              <span class="presets__sep" aria-hidden="true"></span>
               <input id="timerMinutes" class="input input--num" type="number" min="1" max="600" value="30" aria-label="Minutos" />
               <button class="btn btn--primary" id="timerStartBtn">Programar</button>
-              <button class="btn btn--quiet" id="timerCancelBtn">Cancelar</button>
+              <button class="btn btn--quiet" id="timerCancelBtn" hidden>Cancelar</button>
             </div>
           </div>
 

@@ -147,7 +147,26 @@ input {
 
 .bar__tools {
   display: flex;
+  align-items: center;
   gap: 4px;
+}
+
+.timer-pill {
+  height: 26px;
+  margin-right: 4px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--on-light) 22%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--on-light) 10%, transparent);
+  color: var(--on-light);
+  font-size: 12px;
+  line-height: 16px;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.timer-pill:hover {
+  background: color-mix(in srgb, var(--on-light) 18%, transparent);
 }
 
 .iconbtn {
@@ -282,11 +301,13 @@ body[data-panel="settings"] .light-fallback {
 body[data-panel="home"] .bar,
 body[data-panel="home"] .status {
   color: var(--on-light);
+  text-shadow: 0 1px 8px color-mix(in srgb, var(--bg) 35%, transparent);
   transition: color 0.4s;
 }
 
 body[data-panel="home"] .bar__via,
 body[data-panel="home"] .status,
+body[data-panel="home"] .status__stamp,
 body[data-panel="home"] .iconbtn {
   color: var(--on-light-2);
 }
@@ -499,6 +520,7 @@ body.is-offline .light {
 
 .slider--temp::-webkit-slider-thumb {
   background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.28), 0 1px 6px rgba(0, 0, 0, 0.35);
 }
 
 .slider:hover::-webkit-slider-thumb {
@@ -746,6 +768,16 @@ body.is-offline .light {
 .scene[data-mode="6"] {
   background: conic-gradient(from var(--tile-spin), var(--c0), var(--c1), var(--c2), var(--c1), var(--c0));
   animation: pop-in 0.35s var(--ease) calc(var(--i) * 22ms) backwards, tile-spin 6s linear infinite;
+}
+
+/* Solo anima los recuadros activos o señalados para evitar 10 repintados CSS continuos en GPU. */
+.scene[data-mode]:not(.is-current):not(:hover):not(:focus-visible),
+.scene[data-mode]:not(.is-current):not(:hover):not(:focus-visible)::before {
+  animation-play-state: running, paused;
+}
+
+.scene[data-mode]:not(.is-current):not(:hover):not(:focus-visible)::before {
+  animation-play-state: paused;
 }
 
 @property --tile-spin {
@@ -1219,6 +1251,13 @@ input[type="time"]::-webkit-calendar-picker-indicator {
   gap: 8px;
 }
 
+.presets__sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 2px;
+  background: var(--line);
+}
+
 .preset {
   height: 32px;
   padding: 0 14px;
@@ -1476,6 +1515,11 @@ input[type="time"]::-webkit-calendar-picker-indicator {
 /* ---------- adaptación ---------- */
 
 @media (max-width: 520px) {
+  .lines {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
   .colors {
     padding-left: 0;
   }
