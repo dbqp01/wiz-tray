@@ -38,8 +38,10 @@ if ($Publish) {
     if (-not (Test-Path -LiteralPath $notesFile) -or [string]::IsNullOrWhiteSpace((Get-Content -Raw -LiteralPath $notesFile))) {
         throw "Falta el archivo de notas de release en $notesFile."
     }
-    & gh release view $tag --repo $repo *> $null
-    if ($LASTEXITCODE -eq 0) { throw "La release $tag ya existe en GitHub. Sube la versión antes de publicar." }
+    $existing = & gh release list --repo $repo --limit 100 --json tagName | ConvertFrom-Json
+    if ($existing | Where-Object { $_.tagName -eq $tag }) {
+        throw "La release $tag ya existe en GitHub. Sube la versión antes de publicar."
+    }
 }
 
 Push-Location $root
