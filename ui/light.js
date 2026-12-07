@@ -76,12 +76,11 @@ const TAU = 6.2831853;
   return vec4f(p * 2.0 - 1.0, 0.0, 1.0);
 }
 fn hash(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
-fn noise(p: vec2f) -> f32 {
-  let i = floor(p); let f = fract(p); let s = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2f(1, 0)), s.x), mix(hash(i + vec2f(0, 1)), hash(i + vec2f(1, 1)), s.x), s.y);
+fn orb(uv: vec2f, center: vec2f, radius: vec2f, asp: vec2f) -> f32 {
+  let q = ((uv - center) * asp) / radius;
+  return exp(-dot(q, q));
 }
-fn fbm(p0: vec2f) -> f32 { var p = p0; var a = 0.5; var v = 0.0; for (var k = 0; k < 3; k++) { v += a * noise(p); p *= 2.03; a *= 0.5; } return v; }
-// OKLab: c0..c2 llegan ya en OKLab desde JS para evitar 9 pow() por píxel.
+// OKLab: c0..c2 llegan ya en OKLab desde JS para evitar conversiones por píxel.
 fn toLin(o: vec3f) -> vec3f {
   let l = o.x + 0.3963377774 * o.y + 0.2158037573 * o.z;
   let m = o.x - 0.1055613458 * o.y - 0.0638541728 * o.z;
@@ -95,50 +94,54 @@ fn pal(t: f32) -> vec3f {
   let x = clamp(t, 0.0, 1.0);
   return toLin(select(mix(u.c1.rgb, u.c2.rgb, x * 2.0 - 1.0), mix(u.c0.rgb, u.c1.rgb, x * 2.0), x < 0.5));
 }
-// Cada bucle devuelve (posición en la paleta, intensidad). T recorre 0..TAU en un periodo.
+// Campos suaves de luz (mesh gradient): cada escena mueve 2-3 focos difusos sin ruido ni manchas.
 fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
   let T = TAU * fract(u.time / per);
-  let ring = vec2f(cos(T), sin(T)); // ruido muestreado sobre un círculo = bucle sin corte
-  let d = length((uv - vec2f(0.5, 0.36)) * asp);
-  let glow = exp(-d * d * 2.6);
-  let p = uv * asp;
+  let base = orb(uv, vec2f(0.5, 0.34), vec2f(0.95, 0.72), asp);
   switch id {
-    case 1: { // oleaje: cáusticas finas como en el fondo de una piscina
-      let w = fbm(p * 2.4 + ring * 0.9);
-      let a = abs(sin(p.x * 6.0 + w * 5.0 + T));
-      let b = abs(sin(p.y * 5.0 - w * 4.0 + T * 2.0));
-      return vec2f(glow * 0.7 + w * 0.25 + pow(1.0 - min(a, b), 6.0) * 0.45, 1.0);
+    case 1: { // oleaje: dos velos líquidos que se cruzan suavemente
+      let a = orb(uv, vec2f(0.38 + 0.22 * sin(T), 0.32 + 0.08 * cos(T)), vec2f(0.85, 0.55), asp);
+      let b = orb(uv, vec2f(0.64 - 0.20 * cos(T), 0.48 + 0.10 * sin(T * 2.0)), vec2f(0.75, 0.50), asp);
+      let wave = 0.06 * sin(uv.x * 4.5 + T) * cos(uv.y * 3.0 - T);
+      return vec2f(clamp(0.16 + a * 0.56 + b * 0.42 + wave, 0.0, 1.0), 1.0);
     }
-    case 2: { // ocaso: el sol baja y vuelve, el horizonte respira
-      let sun = exp(-pow(length((uv - vec2f(0.5, 0.42 + 0.05 * sin(T))) * asp), 2.0) * 9.0);
-      let sky = 1.0 - uv.y + 0.06 * sin(p.x * 3.0 + T) + fbm(p * 1.5 + ring * 0.4) * 0.15;
-      return vec2f(sky * 0.65 + sun * 0.6, 1.0);
+    case 2: { // ocaso: resplandor cálido en el horizonte que respira lento
+      let sun = orb(uv, vec2f(0.5 + 0.06 * sin(T), 0.38 + 0.06 * cos(T)), vec2f(0.68, 0.52), asp);
+      let sky = (1.0 - uv.y) * 0.42;
+      return vec2f(clamp(0.12 + sky + sun * 0.58, 0.0, 1.0), 1.0);
     }
-    case 3: { // latido: dos pulsos y una pausa
+    case 3: { // latido: pulso orgánico y suave
       let b = fract(u.time / per);
-      let beat = exp(-pow((b - 0.12) * 18.0, 2.0)) + 0.6 * exp(-pow((b - 0.3) * 18.0, 2.0));
-      return vec2f(glow * (0.75 + 0.3 * beat) + fbm(p * 1.8 + ring * 0.2) * 0.12, 0.85 + 0.2 * beat);
+      let beat = exp(-pow((b - 0.14) * 11.0, 2.0)) + 0.55 * exp(-pow((b - 0.34) * 11.0, 2.0));
+      let core = orb(uv, vec2f(0.5, 0.36), vec2f(0.72 + 0.14 * beat, 0.58 + 0.10 * beat), asp);
+      let side = orb(uv, vec2f(0.5 + 0.16 * sin(T), 0.42), vec2f(0.85, 0.65), asp);
+      return vec2f(clamp(0.14 + core * (0.58 + 0.22 * beat) + side * 0.22, 0.0, 1.0), 0.9 + 0.1 * beat);
     }
-    case 4: { // brasa: y crece hacia abajo, así que el fuego nace abajo y sus lenguas suben
-      let rise = fbm(vec2f(p.x * 3.0, p.y * 2.2 + u.time * 0.55));
-      let tongues = smoothstep(0.15, 1.0, uv.y + (rise - 0.5) * 0.7);
-      return vec2f(tongues * 0.95 + glow * 0.12, 0.9 + 0.1 * noise(vec2f(u.time * 7.0, 0.0)));
+    case 4: { // brasa: luz de hogar suave subiendo desde abajo con leve vaivén
+      let t = u.time * 1.4;
+      let f1 = orb(uv, vec2f(0.46 + 0.08 * sin(t), 0.62 - 0.07 * sin(t * 1.7)), vec2f(0.72, 0.56), asp);
+      let f2 = orb(uv, vec2f(0.56 - 0.09 * cos(t * 1.3), 0.44 + 0.06 * cos(t * 1.1)), vec2f(0.62, 0.48), asp);
+      let flicker = 0.94 + 0.06 * sin(t * 2.3) * cos(t * 3.7);
+      return vec2f(clamp(0.12 + f1 * 0.62 + f2 * 0.38, 0.0, 1.0), flicker);
     }
-    case 5: { // follaje: luz moteada entre hojas
-      let dapple = smoothstep(0.42, 0.68, fbm(p * 4.5 + ring * 0.7));
-      return vec2f(glow * 0.55 + dapple * 0.5, 1.0);
+    case 5: { // follaje: claros amplios y serenos que derivan sin bordes duros
+      let p1 = orb(uv, vec2f(0.34 + 0.16 * cos(T), 0.30 + 0.10 * sin(T)), vec2f(0.78, 0.60), asp);
+      let p2 = orb(uv, vec2f(0.68 - 0.16 * sin(T), 0.44 - 0.08 * cos(T)), vec2f(0.74, 0.56), asp);
+      return vec2f(clamp(0.14 + p1 * 0.52 + p2 * 0.44, 0.0, 1.0), 1.0);
     }
-    case 6: { // fiesta: la paleta recorre la pantalla
-      let f = fract(p.x * 0.35 + p.y * 0.25 + u.time / per + fbm(p * 2.0 + ring) * 0.3);
-      return vec2f(abs(f * 2.0 - 1.0) * 0.9 + glow * 0.15, 1.0);
+    case 6: { // fiesta / aurora: barrido sedoso de tres focos en órbita
+      let a = orb(uv, vec2f(0.5 + 0.30 * cos(T), 0.34 + 0.14 * sin(T)), vec2f(0.78, 0.60), asp);
+      let b = orb(uv, vec2f(0.5 + 0.30 * cos(T + 2.094), 0.42 + 0.14 * sin(T + 2.094)), vec2f(0.76, 0.58), asp);
+      let c = orb(uv, vec2f(0.5 + 0.26 * cos(T + 4.188), 0.38 + 0.12 * sin(T + 4.188)), vec2f(0.72, 0.56), asp);
+      return vec2f(clamp(0.12 + a * 0.55 + b * 0.35 + c * 0.25, 0.0, 1.0), 1.0);
     }
-    case 7: { // amanecer: la luz sube desde abajo y se asienta
+    case 7: { // amanecer: el brillo sube suavemente desde el horizonte
       let r = 0.5 - 0.5 * cos(T);
-      let horizon = smoothstep(-0.1, 0.8, uv.y + r * 0.35 - 0.2);
-      return vec2f(horizon * (0.5 + 0.5 * r) + glow * 0.3, 0.7 + 0.3 * r);
+      let sun = orb(uv, vec2f(0.5, 0.56 - 0.22 * r), vec2f(0.88, 0.62), asp);
+      return vec2f(clamp(0.14 + sun * (0.52 + 0.36 * r) + (1.0 - uv.y) * 0.14, 0.0, 1.0), 0.82 + 0.18 * r);
     }
-    default: { // quieta: escenas fijas, solo la luz y su degradado
-      return vec2f(glow * 0.85 + (1.0 - uv.y) * 0.2, 1.0);
+    default: { // quieta: halo limpio y luminoso
+      return vec2f(clamp(0.18 + base * 0.68 + (1.0 - uv.y) * 0.14, 0.0, 1.0), 1.0);
     }
   }
 }
@@ -147,13 +150,13 @@ fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
   let asp = vec2f(u.res.x / u.res.y, 1.0);
   var s = sceneAt(i32(u.mode), uv, asp, u.per);
   if (u.blend < 0.999) { s = mix(sceneAt(i32(u.prev), uv, asp, u.pper), s, u.blend); }
-  let d = length((uv - vec2f(0.5, 0.36)) * asp);
-  let vign = smoothstep(1.25, 0.25, d);
-  var c = pal(s.x) * (0.06 + 0.94 * u.power) * s.y * (0.25 + 0.75 * vign);
+  let d = length((uv - vec2f(0.5, 0.38)) * asp);
+  let vign = smoothstep(1.45, 0.2, d);
+  var c = pal(s.x) * (0.08 + 0.92 * u.power) * s.y * (0.56 + 0.44 * vign);
   let r = length((uv - u.ign) * asp);
   let front = u.igt * 1.6;
-  c += pal(0.9) * smoothstep(front, front - 0.25, r) * (1.0 - u.igt) * 0.6;
-  c = mix(vec3f(0.004), c, clamp(u.power * 4.0, 0.0, 1.0));
+  c += pal(0.88) * smoothstep(front, front - 0.28, r) * (1.0 - u.igt) * 0.45;
+  c = mix(vec3f(0.008), c, clamp(u.power * 4.0, 0.0, 1.0));
   var o = select(1.055 * pow(c, vec3f(1.0 / 2.4)) - 0.055, c * 12.92, c <= vec3f(0.0031308));
   o += (hash(pos.xy + fract(u.time)) - 0.5) / 255.0; // tramado contra bandas
   return vec4f(o, 1.0);
@@ -169,9 +172,8 @@ fn sceneAt(id: i32, uv: vec2f, asp: vec2f, per: f32) -> vec2f {
   let blend = 1, igniteAt = -10, origin = [0.5, 0.36], active = true;
 
   function resize() {
-    // shortcut: tercio de resolución fijo; subir a 0.5 si en pantallas grandes se nota borroso.
-    canvas.width = Math.max(1, Math.round(innerWidth * 0.34));
-    canvas.height = Math.max(1, Math.round(innerHeight * 0.34));
+    canvas.width = Math.max(1, Math.round(innerWidth * 0.5));
+    canvas.height = Math.max(1, Math.round(innerHeight * 0.5));
   }
 
   async function init() {

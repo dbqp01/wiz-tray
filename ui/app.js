@@ -101,8 +101,9 @@ function paint(rgb, power, scene = liveScene()) {
   const target = scene ? { id: scene.id, rgb: scene.color ?? rgb, animated: scene.animated } : { rgb };
   // El texto se elige sobre el cuerpo de la paleta a la potencia que se ve.
   const shown = window.Light.set(target, power);
-  root.setProperty("--on-light", shown > 0.42 ? "#141210" : "#ffffff");
-  root.setProperty("--on-light-2", shown > 0.42 ? "rgba(20, 18, 16, 0.66)" : "rgba(255, 255, 255, 0.7)");
+  const darkInk = shown > 0.36;
+  root.setProperty("--on-light", darkInk ? "#141210" : "#ffffff");
+  root.setProperty("--on-light-2", darkInk ? "rgba(20, 18, 16, 0.72)" : "rgba(255, 255, 255, 0.78)");
   const accent = power ? rgb.map((value) => Math.round(value + (255 - value) * 0.28)) : AMBER;
   root.setProperty("--accent", `rgb(${accent.join(" ")})`);
   root.setProperty("--accent-ink", luminance(accent) > 0.55 ? "#17130a" : "#ffffff");
@@ -195,6 +196,7 @@ function setBrightness(value, { instant = false } = {}) {
   const slider = $("brightness");
   if (document.activeElement !== slider) slider.value = value;
   slider.style.setProperty("--v", value);
+  $("brightnessLineValue").textContent = `${value} %`;
   $("lampBtn").setAttribute("aria-valuenow", value);
   $("lampBtn").setAttribute(
     "aria-valuetext",
@@ -464,7 +466,7 @@ function renderTimer() {
 /* ---------- acciones ---------- */
 
 async function invoke(command, args) {
-  if (!bridge) return null;
+  if (!bridge) return demoInvoke(command, args);
   try {
     return await bridge.invoke(command, args);
   } catch (error) {
@@ -968,6 +970,83 @@ const CATALOG = [
   [28, "Halloween", [240, 130, 40], true],
 ].map(([id, name, color, animated]) => ({ id, name, color, animated }));
 
+function demoInvoke(command, args = {}) {
+  if (!state) return null;
+  const next = structuredClone(state);
+  if (command === "apply_scene") {
+    next.pilot.state = true;
+    next.pilot.scene_id = args.id;
+    next.pilot.color = null;
+    next.status = `Escena ${sceneById(args.id)?.name ?? args.id} aplicada`;
+    return next;
+  }
+  if (command === "perform") {
+    const { kind, value } = args;
+    if (kind === "on") {
+      next.pilot.state = true;
+      next.status = "Luz encendida";
+    } else if (kind === "off") {
+      next.pilot.state = false;
+      next.status = "Luz apagada";
+    } else if (kind === "brightness") {
+      next.pilot.state = true;
+      next.brightness = value;
+      next.pilot.dimming = value;
+      next.status = `Brillo al ${value} %`;
+    } else if (kind === "temperature") {
+      next.pilot.state = true;
+      next.pilot.scene_id = null;
+      next.pilot.color = null;
+      next.temperature = value;
+      next.pilot.temp = value;
+      next.status = `Temperatura en ${value} K`;
+    } else if (kind === "color") {
+      next.pilot.state = true;
+      next.pilot.scene_id = null;
+      next.pilot.color = value;
+      next.color = value;
+      next.status = "Color aplicado";
+    } else if (kind === "refresh") {
+      next.status = "Estado actualizado";
+    }
+    return next;
+  }
+  if (command === "start_timer") {
+    next.timer_left = args.minutes * 60;
+    next.status = `Apagado programado en ${args.minutes} minutos`;
+    return next;
+  }
+  if (command === "cancel_timer") {
+    next.timer_left = null;
+    next.status = "Temporizador cancelado";
+    return next;
+  }
+  if (command === "set_routine") {
+    next.routine = {
+      ...next.routine,
+      enabled: args.enabled,
+      minute_of_day: args.minuteOfDay,
+      action: args.action,
+    };
+    next.status = "Rutina diaria guardada";
+    return next;
+  }
+  if (command === "set_backend") {
+    next.backend = args.backend;
+    next.backend_label = args.backend === "cloud" ? "WiZ Cloud remoto" : "Casa por Wi-Fi";
+    next.status = `Conexión: ${next.backend_label}`;
+    return next;
+  }
+  if (command === "save_local_setup") {
+    next.local_ip = args.ip;
+    next.local_mac = args.mac;
+    if (args.deviceName?.trim()) next.device_name = args.deviceName.trim();
+    next.status = "Conexión local guardada";
+    return next;
+  }
+  return null;
+}
+
 function demo() {
   const snapshot = {
     backend: "local",
@@ -996,7 +1075,7 @@ function demo() {
       [210, 156, 196],
       [200, 60, 70],
     ],
-    status: "Listo",
+    status: "Modo demo interactivo",
     error: null,
     busy: false,
     routine: { enabled: true, minute_of_day: 1320, action: "off", last_run_day: null },
@@ -1010,20 +1089,6 @@ function demo() {
     cloud_max: "6500",
   };
   render(snapshot);
-
-  // El foquito va cambiando de color como lo haría con la rutina.
-  const rotation = CATALOG;
-  let step = 0;
-  setInterval(() => {
-    step = (step + 1) % rotation.length;
-    const next = rotation[step];
-    snapshot.pilot.scene_id = next.id;
-    snapshot.pilot.color = null;
-    snapshot.pilot.temp = next.id === 13 ? 6500 : next.id === 11 ? 2700 : 4200;
-    snapshot.brightness = 60 + ((step * 9) % 41);
-    snapshot.pilot.dimming = snapshot.brightness;
-    render(snapshot);
-  }, 6000);
 }
 
 setInterval(() => {

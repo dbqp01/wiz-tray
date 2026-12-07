@@ -374,10 +374,10 @@ body[data-panel="home"] .iconbtn:hover {
   display: flex;
   align-items: flex-start;
   font-family: var(--display);
-  font-size: clamp(72px, 26vh - 20px, 188px);
+  font-size: clamp(72px, 24vh - 16px, 168px);
   line-height: 0.9;
-  font-weight: 100;
-  letter-spacing: -0.06em;
+  font-weight: 200;
+  letter-spacing: -0.05em;
   transition: transform 0.25s var(--ease), font-size 0.35s var(--ease);
 }
 
@@ -540,18 +540,18 @@ body.is-offline .light {
 .colors {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 12px;
 }
 
 .swatch {
   position: relative;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
   border-radius: 50%;
   background: var(--dot);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
   cursor: pointer;
   animation: pop-in 0.4s var(--ease) backwards;
   animation-delay: calc(var(--i) * 30ms);
